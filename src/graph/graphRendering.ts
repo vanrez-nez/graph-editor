@@ -150,8 +150,9 @@ export function computeEdgeRenderStyle(params: {
   isHighlighted: boolean
   isHovered: boolean
   hasContext: boolean
+  dashed: boolean
 }) {
-  const { zoom, relationColor, isHighlighted, isHovered, hasContext } = params
+  const { zoom, relationColor, isHighlighted, isHovered, hasContext, dashed } = params
   const isActive = isHighlighted || isHovered
   const color = hasContext && !isActive ? '#516378' : relationColor
   const alpha = isActive ? 1 : 0.68
@@ -160,7 +161,7 @@ export function computeEdgeRenderStyle(params: {
   return {
     color,
     alpha,
-    dashed: isHighlighted || isHovered,
+    dashed,
     thickness: clamp(baseThickness, EDGE_MIN_SCREEN_PX / zoom, EDGE_MAX_SCREEN_PX / zoom),
   } satisfies EdgeRenderStyle
 }

@@ -166,6 +166,7 @@ interface EditorCallbacks {
   onGraphChange?: () => void
   onDragStart?: () => void
   onDragMove?: () => void
+  onNodeContextMenu?: (payload: { nodeIndex: number, clientX: number, clientY: number }) => void
 }
 
 export class GraphEditor {
@@ -235,6 +236,7 @@ export class GraphEditor {
     this.updateCanvasCursor()
     window.addEventListener('resize', this.handleResize)
     this.app.canvas.addEventListener('wheel', this.handleWheel, { passive: false })
+    this.app.canvas.addEventListener('contextmenu', this.handleCanvasContextMenu)
   }
 
   setStore(store: GraphStore) {
@@ -272,6 +274,25 @@ export class GraphEditor {
 
   zoomOut() {
     this.animateZoomAt(this.app.screen.width / 2, this.app.screen.height / 2, this.zoom / 1.15)
+  }
+
+  selectAllNodes() {
+    this.selectedNodes.clear()
+    for (let index = 0; index < this.store.nodes.length; index += 1) {
+      this.selectedNodes.add(index)
+    }
+
+    this.store.setLinkSelection(null)
+    this.store.setNodeSelection(this.store.nodes.length ? this.store.nodes.length - 1 : null)
+    this.refreshHighlights()
+    this.callbacks.onSelectionChange?.()
+  }
+
+  clearSelection() {
+    this.selectedNodes.clear()
+    this.store.clearSelection()
+    this.refreshHighlights()
+    this.callbacks.onSelectionChange?.()
   }
 
   refreshNode(index: number) {
@@ -350,6 +371,7 @@ export class GraphEditor {
     this.app.ticker.remove(this.processDashAnimation)
     this.app.ticker.remove(this.processAlphaAnimation)
     this.app.canvas.removeEventListener('wheel', this.handleWheel)
+    this.app.canvas.removeEventListener('contextmenu', this.handleCanvasContextMenu)
     window.removeEventListener('resize', this.handleResize)
     window.removeEventListener('pointerup', this.handleWindowPointerUp)
   }
@@ -385,6 +407,21 @@ export class GraphEditor {
         x,
         y,
         titleStyle: TITLE_STYLE,
+        onContextMenu: (event) => {
+          this.stopViewAnimation()
+          this.selectedNodes.clear()
+          this.selectedNodes.add(index)
+          this.store.setNodeSelection(index)
+          this.refreshHighlights()
+          this.callbacks.onSelectionChange?.()
+
+          const rect = this.app.canvas.getBoundingClientRect()
+          this.callbacks.onNodeContextMenu?.({
+            nodeIndex: index,
+            clientX: rect.left + event.global.x,
+            clientY: rect.top + event.global.y,
+          })
+        },
         onPointerDown: (event, localX, localY) => {
           event.stopPropagation()
           const slotTarget = this.getSlotPointerTarget(index, localX, localY)
@@ -586,12 +623,16 @@ export class GraphEditor {
     const isHighlighted = selectedLink !== null ? selectedLink === index : connectedLinks.has(index)
     const isHovered = hoveredLink === index
     const hasContext = selectedLink !== null || hoveredLink !== null || selectedNodes.size > 0
+    const dashed = isHovered ||
+      selectedLink === index ||
+      (selectedLink === null && hoveredLink === null && selectedNodes.size === 1 && connectedLinks.has(index))
     const edgeStyle = computeEdgeRenderStyle({
       zoom: this.zoom,
       relationColor,
       isHighlighted,
       isHovered,
       hasContext,
+      dashed,
     })
     const renderState = renderEdgeSegments(view.graphics, segments, edgeStyle, this.dashOffset)
     view.bounds = renderState.bounds
@@ -981,6 +1022,10 @@ export class GraphEditor {
     this.app.stage.hitArea = this.app.screen
     this.refreshBackground()
     this.refreshVisibility()
+  }
+
+  private readonly handleCanvasContextMenu = (event: MouseEvent) => {
+    event.preventDefault()
   }
 
   setSpacePressed(value: boolean) {
@@ -1373,13 +1418,19 @@ export class GraphEditor {
   }
 
   private readonly processDashAnimation = () => {
-    const deltaMS = this.app.ticker.deltaMS
-    this.dashOffset = (this.dashOffset + DASH_SPEED * deltaMS) % DASH_CYCLE
-
     const selectedNodes = this.getSelectedNodeSet()
     const selectedLink = this.store.selectedLink
     const hoveredLink = this.hoveredLink
-    const connectedLinks = selectedNodes.size ? this.getConnectedLinksForSelection(selectedNodes) : null
+    const connectedLinks = selectedNodes.size === 1
+      ? this.getConnectedLinksForSelection(selectedNodes)
+      : null
+
+    if (selectedLink === null && hoveredLink === null && connectedLinks === null) {
+      return
+    }
+
+    const deltaMS = this.app.ticker.deltaMS
+    this.dashOffset = (this.dashOffset + DASH_SPEED * deltaMS) % DASH_CYCLE
 
     for (const [index] of this.edgeViews) {
       const isHighlighted = selectedLink !== null ? selectedLink === index : (connectedLinks?.has(index) ?? false)

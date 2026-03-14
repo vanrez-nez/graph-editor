@@ -11,11 +11,21 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   const graphStore = useGraphStore()
   const ui = useUIStore()
   const editor = ref<GraphEditor | null>(null)
+  const nodeMenuOpen = ref(false)
+  const nodeMenuX = ref(0)
+  const nodeMenuY = ref(0)
+  const nodeMenuNodeIndex = ref<number | null>(null)
   let app: Application | null = null
+
+  function closeNodeMenu() {
+    nodeMenuOpen.value = false
+    nodeMenuNodeIndex.value = null
+  }
 
   function updateSelectionStatus(ed: GraphEditor) {
     const s = graphStore.getStore()
     const count = ed.selectedNodeCount
+    graphStore.setSelectedNodeCount(count)
 
     if (count > 1) {
       ui.setStatusSection('selection', {
@@ -122,12 +132,12 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     },
     'clear-selection': {
       onPress: () => {
-        if (editor.value) {
-          editor.value.selectedNodes.clear()
-          editor.value.refreshHighlights()
-        }
-        graphStore.clearSelection()
-        if (editor.value) updateSelectionStatus(editor.value)
+        editor.value?.clearSelection()
+      },
+    },
+    'select-all': {
+      onPress: () => {
+        editor.value?.selectAllNodes()
       },
     },
   }
@@ -149,13 +159,21 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     const store = graphStore.getStore()
     const ed = new GraphEditor(app, store, {
       onSelectionChange: () => {
+        closeNodeMenu()
         graphStore.clearSnapshotField()
         graphStore.notify()
         updateSelectionStatus(ed)
       },
       onGraphChange: () => {
+        closeNodeMenu()
         graphStore.notify()
         updateGraphSummary()
+      },
+      onNodeContextMenu: ({ nodeIndex, clientX, clientY }) => {
+        nodeMenuNodeIndex.value = nodeIndex
+        nodeMenuX.value = clientX
+        nodeMenuY.value = clientY
+        nodeMenuOpen.value = true
       },
       onDragStart: () => {
         graphStore.snapshot()
@@ -167,6 +185,7 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     })
 
     editor.value = ed
+    graphStore.setSelectedNodeCount(ed.selectedNodeCount)
     updateGraphSummary()
   }
 
@@ -181,5 +200,14 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     }
   })
 
-  return { editor, init, resizeApp }
+  return {
+    editor,
+    init,
+    resizeApp,
+    nodeMenuOpen,
+    nodeMenuX,
+    nodeMenuY,
+    nodeMenuNodeIndex,
+    closeNodeMenu,
+  }
 }

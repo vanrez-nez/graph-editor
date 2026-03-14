@@ -127,4 +127,13 @@ export const shortcuts: ShortcutDescriptor[] = [
     displayKey: 'Esc',
     category: 'selection',
   },
+  {
+    id: 'select-all',
+    code: 'KeyA',
+    modifiers: ['mod'],
+    mode: 'press',
+    label: 'Select all nodes',
+    displayKey: 'Cmd/Ctrl+A',
+    category: 'selection',
+  },
 ]

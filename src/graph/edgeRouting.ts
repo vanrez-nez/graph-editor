@@ -76,22 +76,42 @@ export function routeEdgeSegments(params: {
     y: targetStub.y + targetVector[1] * lead,
   }
 
-  const obstacles = getRoutingObstacles(nodes, getNodeHeight, sourceLead, targetLead)
+  const allObstacles = getRoutingObstacles(nodes, getNodeHeight, [source, target])
+  const obstacles = filterRoutingObstacles(allObstacles, sourceLead, targetLead)
   const guides = getRouteGuides(sourceLead, targetLead)
   const useFastRoute =
     nodes.length >= FAST_ROUTE_NODE_THRESHOLD ||
     linkCount >= FAST_ROUTE_EDGE_THRESHOLD
 
-  const path = useFastRoute ? null : findOrthogonalPath(sourceLead, targetLead, obstacles, guides)
-  const rawPoints = path
-    ? [
-        { x: source.x, y: source.y },
-        sourceStub,
-        ...path,
-        targetStub,
-        { x: target.x, y: target.y },
-      ]
-    : buildSafeFallbackRoutePoints(source, target, stub, lead, obstacles, guides)
+  let rawPoints = buildRoutePoints(
+    source,
+    target,
+    stub,
+    lead,
+    obstacles,
+    guides,
+    useFastRoute,
+    sourceStub,
+    targetStub,
+    sourceLead,
+    targetLead,
+  )
+
+  if (!isRouteClear(rawPoints, allObstacles)) {
+    rawPoints = buildRoutePoints(
+      source,
+      target,
+      stub,
+      lead,
+      allObstacles,
+      guides,
+      useFastRoute,
+      sourceStub,
+      targetStub,
+      sourceLead,
+      targetLead,
+    )
+  }
 
   return pointsToSegments(compressRoutePoints(rawPoints))
 }
@@ -123,11 +143,8 @@ function getRouteGuides(start: RoutePoint, end: RoutePoint): RouteGuides {
 function getRoutingObstacles(
   nodes: GraphNodeTuple[],
   getNodeHeight: (index: number) => number,
-  start: RoutePoint,
-  end: RoutePoint,
+  excludePoints: RoutePoint[],
 ) {
-  const bounds = createBoundsFromPoints([start, end], ROUTE_SEARCH_MARGIN)
-
   return nodes
     .map(([, , , [x, y]], index) => ({
       x: x - ROUTE_PADDING,
@@ -135,7 +152,41 @@ function getRoutingObstacles(
       width: NODE_WIDTH + ROUTE_PADDING * 2,
       height: getNodeHeight(index) + ROUTE_PADDING * 2,
     }))
-    .filter((rect) => rectsIntersect(bounds, rect))
+    .filter((rect) => !excludePoints.some((point) => pointInsideRectInclusive(point, rect)))
+}
+
+function filterRoutingObstacles(
+  obstacles: RouteRect[],
+  start: RoutePoint,
+  end: RoutePoint,
+) {
+  const bounds = createBoundsFromPoints([start, end], ROUTE_SEARCH_MARGIN)
+  return obstacles.filter((rect) => rectsIntersect(bounds, rect))
+}
+
+function buildRoutePoints(
+  source: EdgeEndpoint,
+  target: EdgeEndpoint,
+  stub: number,
+  lead: number,
+  obstacles: RouteRect[],
+  guides: RouteGuides,
+  useFastRoute: boolean,
+  sourceStub: RoutePoint,
+  targetStub: RoutePoint,
+  sourceLead: RoutePoint,
+  targetLead: RoutePoint,
+) {
+  const path = useFastRoute ? null : findOrthogonalPath(sourceLead, targetLead, obstacles, guides)
+  return path
+    ? [
+        { x: source.x, y: source.y },
+        sourceStub,
+        ...path,
+        targetStub,
+        { x: target.x, y: target.y },
+      ]
+    : buildSafeFallbackRoutePoints(source, target, stub, lead, obstacles, guides)
 }
 
 function buildFallbackRoutePoints(
@@ -449,6 +500,15 @@ function pointInsideRect(point: RoutePoint, rect: RouteRect) {
     point.x < rect.x + rect.width &&
     point.y > rect.y &&
     point.y < rect.y + rect.height
+  )
+}
+
+function pointInsideRectInclusive(point: RoutePoint, rect: RouteRect) {
+  return (
+    point.x >= rect.x &&
+    point.x <= rect.x + rect.width &&
+    point.y >= rect.y &&
+    point.y <= rect.y + rect.height
   )
 }
 

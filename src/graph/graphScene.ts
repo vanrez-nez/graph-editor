@@ -35,6 +35,7 @@ export interface CreateNodeViewParams {
   y: number
   titleStyle: TextStyle
   onPointerDown: (event: FederatedPointerEvent, localX: number, localY: number) => void
+  onContextMenu: (event: FederatedPointerEvent, localX: number, localY: number) => void
   onPointerEnter: () => void
   onPointerMove: (event: FederatedPointerEvent, localX: number, localY: number) => void
   onPointerLeave: () => void
@@ -56,6 +57,7 @@ export function createNodeView(params: CreateNodeViewParams): NodeView {
     y,
     titleStyle,
     onPointerDown,
+    onContextMenu,
     onPointerEnter,
     onPointerMove,
     onPointerLeave,
@@ -90,6 +92,10 @@ export function createNodeView(params: CreateNodeViewParams): NodeView {
   container.on('pointerdown', (event: FederatedPointerEvent) => {
     event.stopPropagation()
     const local = container.toLocal(event.global)
+    if (event.button === 2) {
+      onContextMenu(event, local.x, local.y)
+      return
+    }
     onPointerDown(event, local.x, local.y)
   })
   container.on('pointerenter', onPointerEnter)

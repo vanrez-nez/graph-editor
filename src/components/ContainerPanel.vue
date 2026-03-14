@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
 import { BaseButton } from './ui'
+import CompositeDetails from './CompositeDetails.vue'
 import DocumentDetails from './DocumentDetails.vue'
 import NodeDetails from './NodeDetails.vue'
 import ConnectionDetails from './ConnectionDetails.vue'
@@ -26,6 +27,7 @@ function toggle() {
     <BaseButton icon class="container-panel-toggle" @click="toggle">{{ toggleLabel }}</BaseButton>
     <div class="container-panel-content">
       <ConnectionDetails v-if="activePanel === 'connection'" :key="selectedLinkIndex ?? 'connection'" />
+      <CompositeDetails v-else-if="activePanel === 'composite'" />
       <NodeDetails v-else-if="activePanel === 'node'" />
       <DocumentDetails v-else />
     </div>

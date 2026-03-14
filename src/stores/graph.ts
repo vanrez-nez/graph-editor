@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
-import { GraphStore, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
+import { GraphStore, NODE_MAX_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import { createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
+import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
 import { debounce } from '../utils'
 
 const MAX_UNDO = 50
@@ -32,8 +33,10 @@ export const useGraphStore = defineStore('graph', () => {
   const dirty = ref(false)
   const selectedNodeIndex = ref<number | null>(graphStoreInstance.value.selectedNode)
   const selectedLinkIndex = ref<number | null>(graphStoreInstance.value.selectedLink)
-  const activePanel = computed<'document' | 'node' | 'connection'>(() => {
+  const selectedNodeCount = ref(graphStoreInstance.value.selectedNode === null ? 0 : 1)
+  const activePanel = computed<'document' | 'composite' | 'node' | 'connection'>(() => {
     if (selectedLinkIndex.value !== null) return 'connection'
+    if (selectedNodeCount.value > 1) return 'composite'
     if (selectedNodeIndex.value !== null) return 'node'
     return 'document'
   })
@@ -53,6 +56,10 @@ export const useGraphStore = defineStore('graph', () => {
   function syncSelectionState() {
     selectedNodeIndex.value = graphStoreInstance.value.selectedNode
     selectedLinkIndex.value = graphStoreInstance.value.selectedLink
+  }
+
+  function setSelectedNodeCount(count: number) {
+    selectedNodeCount.value = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0
   }
 
   function notify() {
@@ -217,6 +224,38 @@ export const useGraphStore = defineStore('graph', () => {
     notify()
   }
 
+  function applyLayout(algorithmId: GraphLayoutAlgorithmId, editor: GraphEditor) {
+    const s = graphStoreInstance.value
+    if (s.nodes.length === 0) {
+      return
+    }
+
+    snapshot()
+    clearSnapshotField()
+
+    const positions = runGraphLayoutAlgorithm(algorithmId, {
+      nodes: s.nodes.map(([, , , [x, y]], index) => ({
+        index,
+        x,
+        y,
+        width: NODE_WIDTH,
+        height: NODE_MAX_HEIGHT,
+      })),
+      links: s.links.map(([from, , to]) => ({ from, to })),
+      gapX: 140,
+      gapY: 80,
+      clusterGapX: 240,
+      clusterGapY: 200,
+    })
+
+    for (const [index, [x, y]] of positions) {
+      s.moveNode(index, x, y)
+    }
+
+    editor.rebuild()
+    notify()
+  }
+
   function loadData(data: GraphData, editor: GraphEditor) {
     graphStoreInstance.value = new GraphStore(data)
     undoStack.length = 0
@@ -357,6 +396,7 @@ export const useGraphStore = defineStore('graph', () => {
     graphStoreInstance,
     selectedNodeIndex,
     selectedLinkIndex,
+    selectedNodeCount,
     activePanel,
     getStore,
     snapshot,
@@ -371,6 +411,7 @@ export const useGraphStore = defineStore('graph', () => {
     addLink,
     setNodeSelection,
     setLinkSelection,
+    setSelectedNodeCount,
     clearSelection,
     setSnap,
     ensureRelationType,
@@ -378,6 +419,7 @@ export const useGraphStore = defineStore('graph', () => {
     setRelationColor,
     removeRelationType,
     updateRelation,
+    applyLayout,
     setName,
     setDescription,
     loadData,

@@ -9,6 +9,7 @@ import ViewWidget from './components/ViewWidget.vue'
 import EditWidget from './components/EditWidget.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import ContainerPanel from './components/ContainerPanel.vue'
+import NodeMenu from './components/NodeMenu.vue'
 import StatusBar from './components/StatusBar.vue'
 import DocumentModal from './components/DocumentModal.vue'
 import RelationTypesModal from './components/RelationTypesModal.vue'
@@ -21,7 +22,16 @@ const docs = useDocumentStore()
 
 const canvasHost = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
-const { editor, init, resizeApp } = useEditorBridge(canvasHost)
+const {
+  editor,
+  init,
+  resizeApp,
+  nodeMenuOpen,
+  nodeMenuX,
+  nodeMenuY,
+  nodeMenuNodeIndex,
+  closeNodeMenu,
+} = useEditorBridge(canvasHost)
 
 provide('editor', editor)
 provide('resizeApp', resizeApp)
@@ -69,6 +79,13 @@ function onFileChange() {
       <EditWidget />
       <ViewWidget />
       <div class="canvas-host" ref="canvasHost"></div>
+      <NodeMenu
+        :open="nodeMenuOpen"
+        :x="nodeMenuX"
+        :y="nodeMenuY"
+        :node-index="nodeMenuNodeIndex"
+        @update:open="(value) => { if (!value) closeNodeMenu() }"
+      />
       <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFileChange" />
     </section>
     <div class="sidebar-backdrop" :class="{ open: ui.sidebarOpen }" @click="ui.closeSidebar()"></div>
