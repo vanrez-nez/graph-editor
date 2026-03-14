@@ -40,15 +40,24 @@ Default color palette: `#5aa9ff`, `#ff9f6e`, `#9d7bff`, `#59d5b0`, `#ff6f91`, `#
 
 **GraphLinkTuple** (internal):
 ```
-[from: number, rel: number, to: number]
+[from: number, rel: number, to: number, endpoints?: LinkEndpointTuple | null]
 ```
 All values are zero-based indices into `nd` and `rt` respectively.
 
 **ReadableLinkTuple** (readable/exported):
 ```
-[from: string, rel: string, to: string]
+[from: string, rel: string, to: string, endpoints?: LinkEndpointTuple | null]
 ```
 `from`/`to` are node IDs, `rel` is a relation label. Both formats are accepted by `normalizeGraphData`.
+
+**LinkEndpointTuple** (optional):
+```
+[
+  source: [side: "top" | "right" | "bottom" | "left", slot: number] | null,
+  target: [side: "top" | "right" | "bottom" | "left", slot: number] | null
+]
+```
+When present, this pins a link endpoint to a specific node side and slot index. This is how manual rerouting is now persisted across rebuilds, save/load, and copy/paste.
 
 ### GraphConfig
 

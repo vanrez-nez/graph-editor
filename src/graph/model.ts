@@ -1,10 +1,18 @@
+import {
+  deserializeLinkEndpoints,
+  normalizeLinkEndpointTuple,
+  serializeLinkEndpoints,
+  type LinkEndpointPreferences,
+  type LinkEndpointTuple,
+} from './linkSlots'
+
 export const NODE_WIDTH = 440
 export const NODE_HEIGHT = 120
 export const NODE_MAX_HEIGHT = 200
 
 export type GraphNodeTuple = [id: string, title: string, description: string, pos: [x: number, y: number]]
-export type GraphLinkTuple = [from: number, rel: number, to: number]
-export type ReadableLinkTuple = [from: string, rel: string, to: string]
+export type GraphLinkTuple = [from: number, rel: number, to: number, endpoints?: LinkEndpointTuple | null]
+export type ReadableLinkTuple = [from: string, rel: string, to: string, endpoints?: LinkEndpointTuple | null]
 export type GraphRelationTuple = [label: string, color: string]
 
 const DEFAULT_RELATION_COLORS = [
@@ -259,7 +267,7 @@ export class GraphStore {
     return this.relationTypes.length - 1
   }
 
-  addLink(from: number, rel: number, to: number) {
+  addLink(from: number, rel: number, to: number, endpoints?: LinkEndpointPreferences) {
     if (!this.nodes[from] || !this.nodes[to]) {
       throw new Error('Link node index is out of bounds.')
     }
@@ -267,15 +275,25 @@ export class GraphStore {
       throw new Error('Link relation index is out of bounds.')
     }
 
+    const serializedEndpoints = endpoints ? serializeLinkEndpoints(endpoints) : undefined
     const duplicate = this.links.findIndex(
-      ([currentFrom, currentRel, currentTo]) =>
+      ([currentFrom, currentRel, currentTo, currentEndpoints]) =>
         currentFrom === from && currentRel === rel && currentTo === to,
     )
-    if (duplicate >= 0) {
-      return duplicate
+    const exactDuplicate = duplicate >= 0
+      ? this.links.findIndex(
+          ([currentFrom, currentRel, currentTo, currentEndpoints]) =>
+            currentFrom === from &&
+            currentRel === rel &&
+            currentTo === to &&
+            JSON.stringify(currentEndpoints ?? null) === JSON.stringify(serializedEndpoints ?? null),
+        )
+      : -1
+    if (exactDuplicate >= 0) {
+      return exactDuplicate
     }
 
-    this.links.push([from, rel, to])
+    this.links.push(serializedEndpoints ? [from, rel, to, serializedEndpoints] : [from, rel, to])
     this.rebuildAdjacency()
     return this.links.length - 1
   }
@@ -288,11 +306,37 @@ export class GraphStore {
     this.rebuildAdjacency()
   }
 
-  updateLink(index: number, from: number, rel: number, to: number) {
+  updateLink(index: number, from: number, rel: number, to: number, endpoints?: LinkEndpointPreferences) {
     if (index < 0 || index >= this.links.length) return
     if (!this.nodes[from] || !this.nodes[to]) return
     if (!this.relationTypes[rel]) return
-    this.links[index] = [from, rel, to]
+    const serializedEndpoints = endpoints
+      ? serializeLinkEndpoints(endpoints)
+      : this.links[index][3] ?? undefined
+    this.links[index] = serializedEndpoints ? [from, rel, to, serializedEndpoints] : [from, rel, to]
+    this.rebuildAdjacency()
+  }
+
+  getLinkEndpoints(index: number) {
+    const link = this.links[index]
+    if (!link) {
+      return { source: null, target: null }
+    }
+    return deserializeLinkEndpoints(link[3])
+  }
+
+  setLinkEndpoints(index: number, endpoints: LinkEndpointPreferences) {
+    const link = this.links[index]
+    if (!link) {
+      return
+    }
+
+    const serializedEndpoints = serializeLinkEndpoints(endpoints)
+    if (serializedEndpoints) {
+      this.links[index] = [link[0], link[1], link[2], serializedEndpoints]
+    } else {
+      this.links[index] = [link[0], link[1], link[2]]
+    }
     this.rebuildAdjacency()
   }
 
@@ -355,11 +399,11 @@ export class GraphStore {
       v: this.data.v,
       rt: this.data.rt.map(([label, color]) => [label, color]),
       nd: this.data.nd.map(([id, title, description, [x, y]]) => [id, title, description, [x, y]]),
-      ln: this.data.ln.map(([from, rel, to]) => [
-        this.data.nd[from][0],
-        this.data.rt[rel][0],
-        this.data.nd[to][0],
-      ]),
+      ln: this.data.ln.map(([from, rel, to, endpoints]) => (
+        endpoints
+          ? [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0], structuredClone(endpoints)]
+          : [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0]]
+      )),
       cfg: this.data.cfg ? { ...this.data.cfg } : undefined,
     }
   }
@@ -457,7 +501,8 @@ function normalizeLinks(
     const rel = resolveRelRef(value[1], relLabelToIndex, relationCount, `Link "rel" at ln[${index}]`)
     const to = resolveNodeRef(value[2], nodeIdToIndex, nodeCount, `Link "to" at ln[${index}]`)
 
-    return [from, rel, to]
+    const endpoints = normalizeLinkEndpointTuple(value[3], `Link endpoints at ln[${index}]`)
+    return endpoints ? [from, rel, to, endpoints] : [from, rel, to]
   })
 }
 

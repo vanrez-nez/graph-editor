@@ -262,10 +262,14 @@ export const useGraphStore = defineStore('graph', () => {
     // Collect relation types used by internal links
     const relIndexSet = new Set<number>()
     const links: GraphLinkTuple[] = []
-    for (const [from, rel, to] of s.links) {
+    for (const [from, rel, to, endpoints] of s.links) {
       if (indexSet.has(from) && indexSet.has(to)) {
         relIndexSet.add(rel)
-        links.push([indexList.indexOf(from), rel, indexList.indexOf(to)])
+        links.push(
+          endpoints
+            ? [indexList.indexOf(from), rel, indexList.indexOf(to), structuredClone(endpoints)]
+            : [indexList.indexOf(from), rel, indexList.indexOf(to)],
+        )
       }
     }
 
@@ -305,8 +309,18 @@ export const useGraphStore = defineStore('graph', () => {
     }
 
     // Add links
-    for (const [from, rel, to] of clipboard.links) {
-      s.addLink(baseIndex + from, relMap[rel], baseIndex + to)
+    for (const [from, rel, to, endpoints] of clipboard.links) {
+      s.addLink(
+        baseIndex + from,
+        relMap[rel],
+        baseIndex + to,
+        endpoints
+          ? {
+              source: endpoints[0] ? { side: endpoints[0][0], slot: endpoints[0][1] } : null,
+              target: endpoints[1] ? { side: endpoints[1][0], slot: endpoints[1][1] } : null,
+            }
+          : undefined,
+      )
     }
 
     editor.rebuild()
