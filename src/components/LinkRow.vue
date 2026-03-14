@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { inject, type Ref } from 'vue'
+import { createElement, Trash2 } from 'lucide'
+import { useGraphStore } from '../stores/graph'
+import { useUIStore } from '../stores/ui'
+import { debounce } from '../utils'
+import type { GraphEditor } from '../graph/editor'
+import LinkChain from './LinkChain.vue'
+
+const props = defineProps<{
+  linkIndex: number
+  direction: 'outgoing' | 'incoming'
+}>()
+
+const graph = useGraphStore()
+const ui = useUIStore()
+const editor = inject<Ref<GraphEditor | null>>('editor')!
+
+const s = graph.getStore()
+const link = s.links[props.linkIndex]
+const fromNode = s.nodes[link[0]]
+const toNode = s.nodes[link[2]]
+const relationLabel = s.getRelationLabel(link[1])
+const relationColor = s.getRelationColor(link[1])
+
+const otherId = props.direction === 'outgoing' ? toNode[0] : fromNode[0]
+
+const debouncedHover = debounce(() => editor.value?.setHoveredLink(props.linkIndex), 100)
+
+function onMouseEnter() { debouncedHover() }
+function onMouseLeave() {
+  debouncedHover.cancel()
+  editor.value?.setHoveredLink(null)
+}
+
+function onClick() {
+  ui.connectionSourceNode = graph.getStore().selectedNode
+  graph.getStore().setLinkSelection(props.linkIndex)
+  editor.value?.refreshHighlights()
+  graph.clearSnapshotField()
+  graph.notify()
+}
+
+function onRemove(e: Event) {
+  e.stopPropagation()
+  if (editor.value) graph.removeLinkByIndex(props.linkIndex, editor.value)
+}
+</script>
+
+<template>
+  <div class="link-row" style="cursor: pointer" @mouseenter="onMouseEnter" @mouseleave="onMouseLeave" @click="onClick">
+    <LinkChain v-if="direction === 'outgoing'"
+      fromLabel="this" :fromClass="'link-box--self'"
+      :relationLabel="relationLabel" :relationColor="relationColor"
+      :toLabel="otherId" :toClass="'link-box--entity'"
+      :relSlotted="true" :toSlotted="true"
+    />
+    <LinkChain v-else
+      :fromLabel="otherId" :fromClass="'link-box--entity'"
+      :relationLabel="relationLabel" :relationColor="relationColor"
+      toLabel="this" :toClass="'link-box--self'"
+      :relSlotted="true" :toSlotted="true"
+    />
+    <button class="remove-btn" @click="onRemove" v-html="createTrashIcon()"></button>
+  </div>
+</template>
+
+<script lang="ts">
+function createTrashIcon() {
+  const el = createElement(Trash2)
+  return el.outerHTML
+}
+</script>

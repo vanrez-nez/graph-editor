@@ -1,0 +1,238 @@
+import { defineStore } from 'pinia'
+import { shallowRef, triggerRef } from 'vue'
+import { GraphStore, normalizeGraphData, type GraphData, type NodePatch } from '../graph/model'
+import { createSampleGraph } from '../graph/sample'
+import type { GraphEditor } from '../graph/editor'
+import { debounce } from '../utils'
+
+const MAX_UNDO = 50
+const STORAGE_KEY = 'idle-game:graph'
+
+function loadFromStorage(): GraphData | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    return normalizeGraphData(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
+export const useGraphStore = defineStore('graph', () => {
+  const saved = loadFromStorage()
+  const graphStoreInstance = shallowRef(new GraphStore(saved ?? createSampleGraph()))
+
+  const undoStack: GraphData[] = []
+  const redoStack: GraphData[] = []
+  let lastSnapshotField: string | null = null
+
+  // Persistence
+  const persist = debounce(() => {
+    try {
+      const data = graphStoreInstance.value.cloneData()
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+    } catch { /* storage full or unavailable */ }
+  }, 500)
+
+  function notify() {
+    triggerRef(graphStoreInstance)
+    persist()
+  }
+
+  // Getters (delegate to instance)
+  function getStore() { return graphStoreInstance.value }
+
+  // Undo / redo
+  function snapshot() {
+    undoStack.push(structuredClone(graphStoreInstance.value.data))
+    if (undoStack.length > MAX_UNDO) undoStack.shift()
+    redoStack.length = 0
+  }
+
+  function snapshotField(field: string) {
+    if (lastSnapshotField !== field) {
+      snapshot()
+      lastSnapshotField = field
+    }
+  }
+
+  function clearSnapshotField() {
+    lastSnapshotField = null
+  }
+
+  function undo(editor: GraphEditor) {
+    const previous = undoStack.pop()
+    if (!previous) return
+    redoStack.push(structuredClone(graphStoreInstance.value.data))
+    graphStoreInstance.value.restoreData(previous)
+    editor.rebuild()
+    notify()
+  }
+
+  function redo(editor: GraphEditor) {
+    const next = redoStack.pop()
+    if (!next) return
+    undoStack.push(structuredClone(graphStoreInstance.value.data))
+    graphStoreInstance.value.restoreData(next)
+    editor.rebuild()
+    notify()
+  }
+
+  // Actions
+  function updateNode(index: number, patch: NodePatch, editor?: GraphEditor) {
+    graphStoreInstance.value.updateNode(index, patch)
+    if (editor) editor.refreshNode(index)
+    notify()
+  }
+
+  function removeNode(editor: GraphEditor) {
+    const s = graphStoreInstance.value
+    if (s.selectedNode === null) return
+    snapshot()
+    s.removeNode(s.selectedNode)
+    s.clearSelection()
+    editor.rebuild()
+    notify()
+  }
+
+  function removeLink(editor: GraphEditor) {
+    const s = graphStoreInstance.value
+    if (s.selectedLink === null) return
+    snapshot()
+    s.removeLink(s.selectedLink)
+    editor.rebuildEdges()
+    notify()
+  }
+
+  function removeLinkByIndex(linkIndex: number, editor: GraphEditor) {
+    snapshot()
+    graphStoreInstance.value.removeLink(linkIndex)
+    editor.rebuildEdges()
+    notify()
+  }
+
+  function addLink(from: number, rel: number, to: number, editor: GraphEditor) {
+    snapshot()
+    graphStoreInstance.value.addLink(from, rel, to)
+    editor.rebuildEdges()
+    notify()
+  }
+
+  function setNodeSelection(index: number | null) {
+    graphStoreInstance.value.setNodeSelection(index!)
+    notify()
+  }
+
+  function setLinkSelection(index: number) {
+    graphStoreInstance.value.setLinkSelection(index)
+    notify()
+  }
+
+  function clearSelection() {
+    graphStoreInstance.value.clearSelection()
+    notify()
+  }
+
+  function setSnap(enabled: boolean, size: number) {
+    graphStoreInstance.value.setSnap(enabled, size)
+    notify()
+  }
+
+  function ensureRelationType(label: string) {
+    return graphStoreInstance.value.ensureRelationType(label)
+  }
+
+  function updateRelation(linkIndex: number, value: string, editor: GraphEditor) {
+    snapshotField('relation')
+    const relIndex = graphStoreInstance.value.ensureRelationType(value)
+    graphStoreInstance.value.links[linkIndex][1] = relIndex
+    editor.rebuildEdges()
+    notify()
+  }
+
+  function setName(value: string) {
+    snapshotField('doc-name')
+    graphStoreInstance.value.name = value
+    notify()
+  }
+
+  function setDescription(value: string) {
+    snapshotField('doc-description')
+    graphStoreInstance.value.description = value
+    notify()
+  }
+
+  function loadData(data: GraphData, editor: GraphEditor) {
+    graphStoreInstance.value = new GraphStore(data)
+    undoStack.length = 0
+    redoStack.length = 0
+    editor.setStore(graphStoreInstance.value)
+    notify()
+  }
+
+  function loadSample(editor: GraphEditor) {
+    graphStoreInstance.value = new GraphStore(createSampleGraph())
+    undoStack.length = 0
+    redoStack.length = 0
+    editor.setStore(graphStoreInstance.value)
+    notify()
+  }
+
+  function saveToFile() {
+    const s = graphStoreInstance.value
+    const blob = new Blob([JSON.stringify(s.cloneData(), null, 2)], {
+      type: 'application/json',
+    })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    const filename = s.name.trim()
+    anchor.download = filename ? `${filename}.json` : 'graph.json'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function loadFromFile(file: File, editor: GraphEditor) {
+    const text = await file.text()
+    const data = normalizeGraphData(JSON.parse(text))
+    loadData(data, editor)
+  }
+
+  function deleteSelection(editor: GraphEditor) {
+    const s = graphStoreInstance.value
+    if (s.selectedLink !== null) {
+      removeLink(editor)
+    } else if (s.selectedNode !== null) {
+      removeNode(editor)
+    }
+  }
+
+  return {
+    graphStoreInstance,
+    getStore,
+    snapshot,
+    snapshotField,
+    clearSnapshotField,
+    undo,
+    redo,
+    updateNode,
+    removeNode,
+    removeLink,
+    removeLinkByIndex,
+    addLink,
+    setNodeSelection,
+    setLinkSelection,
+    clearSelection,
+    setSnap,
+    ensureRelationType,
+    updateRelation,
+    setName,
+    setDescription,
+    loadData,
+    loadSample,
+    saveToFile,
+    loadFromFile,
+    deleteSelection,
+    notify,
+  }
+})
