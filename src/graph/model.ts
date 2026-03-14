@@ -1,0 +1,601 @@
+export const NODE_WIDTH = 220
+export const NODE_HEIGHT = 116
+export const NODE_MAX_HEIGHT = 220
+
+export type GraphNodeTuple = [id: string, title: string, description: string, pos: [x: number, y: number]]
+export type GraphLinkTuple = [from: number, rel: number, to: number]
+export type ReadableLinkTuple = [from: string, rel: string, to: string]
+export type GraphRelationTuple = [label: string, color: string]
+
+const DEFAULT_RELATION_COLORS = [
+  '#5aa9ff',
+  '#ff9f6e',
+  '#9d7bff',
+  '#59d5b0',
+  '#ff6f91',
+  '#f2c14e',
+]
+
+export interface GraphConfig {
+  snap?: number
+  snapOn?: boolean
+  sl?: [top: number, right: number, bottom: number, left: number]
+  io?: [input: string, output: string]
+}
+
+export interface GraphData {
+  v: number
+  rt: GraphRelationTuple[]
+  nd: GraphNodeTuple[]
+  ln: GraphLinkTuple[]
+  cfg?: GraphConfig
+}
+
+export interface ReadableGraphData {
+  v: number
+  rt: GraphRelationTuple[]
+  nd: GraphNodeTuple[]
+  ln: ReadableLinkTuple[]
+  cfg?: GraphConfig
+}
+
+export interface NodePatch {
+  title?: string
+  description?: string
+}
+
+type ParsedGraphNodeTuple = [
+  id: string,
+  title: string,
+  description: string,
+  pos?: [x: number, y: number] | null,
+]
+
+export function normalizeGraphData(input: unknown): GraphData {
+  if (!isRecord(input)) {
+    throw new Error('Graph JSON must be an object.')
+  }
+
+  const v = typeof input.v === 'number' ? input.v : 1
+  const rt = normalizeRelationTypes(input.rt)
+  const cfg = normalizeConfig(input.cfg)
+  const parsedNodes = normalizeNodes(input.nd)
+
+  const nodeIdToIndex = new Map<string, number>()
+  for (let i = 0; i < parsedNodes.length; i++) {
+    nodeIdToIndex.set(parsedNodes[i][0], i)
+  }
+
+  const relLabelToIndex = new Map<string, number>()
+  for (let i = 0; i < rt.length; i++) {
+    relLabelToIndex.set(rt[i][0], i)
+  }
+
+  const ln = normalizeLinks(input.ln, parsedNodes.length, rt.length, nodeIdToIndex, relLabelToIndex)
+  const nd = applyAutoLayout(parsedNodes, ln)
+
+  const seenIds = new Set<string>()
+  for (const [id] of nd) {
+    if (seenIds.has(id)) {
+      throw new Error(`Duplicate node id "${id}".`)
+    }
+    seenIds.add(id)
+  }
+
+  return { v, rt, nd, ln, cfg }
+}
+
+export class GraphStore {
+  data: GraphData
+  selectedNode: number | null = null
+  selectedLink: number | null = null
+  outgoing: number[][] = []
+  incoming: number[][] = []
+
+  constructor(data: GraphData | ReadableGraphData) {
+    this.data = normalizeGraphData(data)
+    this.rebuildAdjacency()
+  }
+
+  get nodes() {
+    return this.data.nd
+  }
+
+  get links() {
+    return this.data.ln
+  }
+
+  get relationTypes() {
+    return this.data.rt
+  }
+
+  get snapSize() {
+    return this.data.cfg?.snap ?? 24
+  }
+
+  get snapEnabled() {
+    return this.data.cfg?.snapOn ?? true
+  }
+
+  get slotConfig() {
+    return this.data.cfg?.sl ?? [2, 4, 2, 4]
+  }
+
+  get inputConnectorColor() {
+    return this.data.cfg?.io?.[0] ?? '#d76c6c'
+  }
+
+  get outputConnectorColor() {
+    return this.data.cfg?.io?.[1] ?? '#4fd487'
+  }
+
+  load(data: GraphData | ReadableGraphData) {
+    this.data = normalizeGraphData(data)
+    this.clearSelection()
+    this.rebuildAdjacency()
+  }
+
+  setNodeSelection(index: number | null) {
+    if (index !== null && (index < 0 || index >= this.nodes.length)) {
+      throw new Error(`Node index ${index} is out of bounds.`)
+    }
+    this.selectedNode = index
+    this.selectedLink = null
+  }
+
+  setLinkSelection(index: number | null) {
+    if (index !== null && (index < 0 || index >= this.links.length)) {
+      throw new Error(`Link index ${index} is out of bounds.`)
+    }
+    this.selectedLink = index
+    this.selectedNode = null
+  }
+
+  clearSelection() {
+    this.selectedNode = null
+    this.selectedLink = null
+  }
+
+  getRelationLabel(index: number) {
+    return this.relationTypes[index]?.[0] ?? ''
+  }
+
+  getRelationColor(index: number) {
+    return this.relationTypes[index]?.[1] ?? DEFAULT_RELATION_COLORS[index % DEFAULT_RELATION_COLORS.length]
+  }
+
+  getSelectionLinkTuple() {
+    if (this.selectedLink === null) {
+      return null
+    }
+    return this.links[this.selectedLink] ?? null
+  }
+
+  updateNode(index: number, patch: NodePatch) {
+    const node = this.nodes[index]
+    if (!node) {
+      return
+    }
+    if (patch.title !== undefined) {
+      node[1] = patch.title
+    }
+    if (patch.description !== undefined) {
+      node[2] = patch.description
+    }
+  }
+
+  moveNode(index: number, x: number, y: number) {
+    const node = this.nodes[index]
+    if (!node) {
+      return
+    }
+    node[3] = [x, y]
+  }
+
+  setSnap(enabled: boolean, size: number) {
+    const nextSize = Number.isFinite(size) ? Math.max(1, Math.round(size)) : 24
+    this.data.cfg = {
+      ...(this.data.cfg ?? {}),
+      snap: nextSize,
+      snapOn: enabled,
+    }
+  }
+
+  ensureRelationType(label: string) {
+    const normalized = label.trim()
+    if (!normalized) {
+      throw new Error('Relation type cannot be empty.')
+    }
+
+    const existing = this.relationTypes.findIndex(([value]) => value === normalized)
+    if (existing >= 0) {
+      return existing
+    }
+
+    const color = DEFAULT_RELATION_COLORS[this.relationTypes.length % DEFAULT_RELATION_COLORS.length]
+    this.relationTypes.push([normalized, color])
+    return this.relationTypes.length - 1
+  }
+
+  addLink(from: number, rel: number, to: number) {
+    if (!this.nodes[from] || !this.nodes[to]) {
+      throw new Error('Link node index is out of bounds.')
+    }
+    if (!this.relationTypes[rel]) {
+      throw new Error('Link relation index is out of bounds.')
+    }
+
+    const duplicate = this.links.findIndex(
+      ([currentFrom, currentRel, currentTo]) =>
+        currentFrom === from && currentRel === rel && currentTo === to,
+    )
+    if (duplicate >= 0) {
+      return duplicate
+    }
+
+    this.links.push([from, rel, to])
+    this.rebuildAdjacency()
+    return this.links.length - 1
+  }
+
+  removeLink(index: number) {
+    if (index < 0 || index >= this.links.length) {
+      return
+    }
+    this.links.splice(index, 1)
+    this.rebuildAdjacency()
+  }
+
+  getConnectedNodeSet(index: number | null) {
+    const connected = new Set<number>()
+    if (index === null) {
+      return connected
+    }
+    connected.add(index)
+
+    for (const linkIndex of this.outgoing[index] ?? []) {
+      connected.add(this.links[linkIndex][2])
+    }
+    for (const linkIndex of this.incoming[index] ?? []) {
+      connected.add(this.links[linkIndex][0])
+    }
+
+    return connected
+  }
+
+  getConnectedLinkSet(index: number | null) {
+    const connected = new Set<number>()
+    if (index === null) {
+      return connected
+    }
+    for (const linkIndex of this.outgoing[index] ?? []) {
+      connected.add(linkIndex)
+    }
+    for (const linkIndex of this.incoming[index] ?? []) {
+      connected.add(linkIndex)
+    }
+    return connected
+  }
+
+  cloneData(): ReadableGraphData {
+    return {
+      v: this.data.v,
+      rt: this.data.rt.map(([label, color]) => [label, color]),
+      nd: this.data.nd.map(([id, title, description, [x, y]]) => [id, title, description, [x, y]]),
+      ln: this.data.ln.map(([from, rel, to]) => [
+        this.data.nd[from][0],
+        this.data.rt[rel][0],
+        this.data.nd[to][0],
+      ]),
+      cfg: this.data.cfg ? { ...this.data.cfg } : undefined,
+    }
+  }
+
+  private rebuildAdjacency() {
+    this.outgoing = Array.from({ length: this.nodes.length }, () => [])
+    this.incoming = Array.from({ length: this.nodes.length }, () => [])
+
+    this.links.forEach(([from, , to], index) => {
+      this.outgoing[from]?.push(index)
+      this.incoming[to]?.push(index)
+    })
+  }
+}
+
+function normalizeRelationTypes(input: unknown): GraphRelationTuple[] {
+  if (!Array.isArray(input)) {
+    throw new Error('Graph JSON must include "rt" as an array of relation definitions.')
+  }
+
+  return input.map((value, index) => {
+    if (typeof value === 'string' && value.trim()) {
+      return [value.trim(), DEFAULT_RELATION_COLORS[index % DEFAULT_RELATION_COLORS.length]]
+    }
+
+    if (!Array.isArray(value) || value.length < 2) {
+      throw new Error(`Relation at rt[${index}] must be [label, color].`)
+    }
+
+    const [label, color] = value
+    if (typeof label !== 'string' || !label.trim()) {
+      throw new Error(`Relation label at rt[${index}] must be a non-empty string.`)
+    }
+    if (typeof color !== 'string' || !color.trim()) {
+      throw new Error(`Relation color at rt[${index}] must be a non-empty string.`)
+    }
+
+    return [label.trim(), color.trim()]
+  })
+}
+
+function normalizeNodes(input: unknown): ParsedGraphNodeTuple[] {
+  if (!Array.isArray(input)) {
+    throw new Error('Graph JSON must include "nd" as an array of nodes.')
+  }
+
+  return input.map((value, index) => {
+    if (!Array.isArray(value) || value.length < 3) {
+      throw new Error(`Node at nd[${index}] must be [id, title, description] or [id, title, description, [x, y]].`)
+    }
+
+    const [id, title, description, pos] = value
+    if (typeof id !== 'string' || !id.trim()) {
+      throw new Error(`Node id at nd[${index}] must be a non-empty string.`)
+    }
+    if (typeof title !== 'string') {
+      throw new Error(`Node title at nd[${index}] must be a string.`)
+    }
+    if (typeof description !== 'string') {
+      throw new Error(`Node description at nd[${index}] must be a string.`)
+    }
+
+    if (pos === undefined || pos === null) {
+      return [id.trim(), title, description, null]
+    }
+
+    if (!Array.isArray(pos) || pos.length < 2) {
+      throw new Error(`Node position at nd[${index}] must be [x, y] when present.`)
+    }
+
+    const x = numberOrThrow(pos[0], `Node x position at nd[${index}] must be a number.`)
+    const y = numberOrThrow(pos[1], `Node y position at nd[${index}] must be a number.`)
+
+    return [id.trim(), title, description, [x, y]]
+  })
+}
+
+function normalizeLinks(
+  input: unknown,
+  nodeCount: number,
+  relationCount: number,
+  nodeIdToIndex: Map<string, number>,
+  relLabelToIndex: Map<string, number>,
+): GraphLinkTuple[] {
+  if (!Array.isArray(input)) {
+    throw new Error('Graph JSON must include "ln" as an array of links.')
+  }
+
+  return input.map((value, index) => {
+    if (!Array.isArray(value) || value.length < 3) {
+      throw new Error(`Link at ln[${index}] must be [from, rel, to].`)
+    }
+
+    const from = resolveNodeRef(value[0], nodeIdToIndex, nodeCount, `Link "from" at ln[${index}]`)
+    const rel = resolveRelRef(value[1], relLabelToIndex, relationCount, `Link "rel" at ln[${index}]`)
+    const to = resolveNodeRef(value[2], nodeIdToIndex, nodeCount, `Link "to" at ln[${index}]`)
+
+    return [from, rel, to]
+  })
+}
+
+function resolveNodeRef(
+  value: unknown,
+  idToIndex: Map<string, number>,
+  nodeCount: number,
+  context: string,
+): number {
+  if (typeof value === 'string') {
+    const index = idToIndex.get(value)
+    if (index === undefined) {
+      throw new Error(`${context} references unknown node id "${value}".`)
+    }
+    return index
+  }
+
+  const index = intOrThrow(value, `${context} must be a node id string or integer index.`)
+  if (index < 0 || index >= nodeCount) {
+    throw new Error(`${context} index ${index} is out of bounds.`)
+  }
+  return index
+}
+
+function resolveRelRef(
+  value: unknown,
+  labelToIndex: Map<string, number>,
+  relationCount: number,
+  context: string,
+): number {
+  if (typeof value === 'string') {
+    const index = labelToIndex.get(value)
+    if (index === undefined) {
+      throw new Error(`${context} references unknown relation label "${value}".`)
+    }
+    return index
+  }
+
+  const index = intOrThrow(value, `${context} must be a relation label string or integer index.`)
+  if (index < 0 || index >= relationCount) {
+    throw new Error(`${context} index ${index} is out of bounds.`)
+  }
+  return index
+}
+
+function normalizeConfig(input: unknown): GraphConfig | undefined {
+  if (input === undefined) {
+    return { snap: 24, snapOn: true, sl: [2, 4, 2, 4], io: ['#d76c6c', '#4fd487'] }
+  }
+  if (!isRecord(input)) {
+    throw new Error('"cfg" must be an object when present.')
+  }
+
+  const snap = input.snap === undefined ? 24 : numberOrThrow(input.snap, '"cfg.snap" must be a number.')
+  const snapOn = input.snapOn === undefined ? true : Boolean(input.snapOn)
+  const sl = normalizeSlots(input.sl)
+  const io = normalizeIo(input.io)
+
+  return { snap, snapOn, sl, io }
+}
+
+function normalizeSlots(input: unknown): [number, number, number, number] {
+  if (input === undefined) {
+    return [2, 4, 2, 4]
+  }
+  if (!Array.isArray(input) || input.length < 4) {
+    throw new Error('"cfg.sl" must be [top, right, bottom, left].')
+  }
+
+  return [
+    positiveIntOrThrow(input[0], '"cfg.sl[0]" must be a positive integer.'),
+    positiveIntOrThrow(input[1], '"cfg.sl[1]" must be a positive integer.'),
+    positiveIntOrThrow(input[2], '"cfg.sl[2]" must be a positive integer.'),
+    positiveIntOrThrow(input[3], '"cfg.sl[3]" must be a positive integer.'),
+  ]
+}
+
+function normalizeIo(input: unknown): [string, string] {
+  if (input === undefined) {
+    return ['#d76c6c', '#4fd487']
+  }
+  if (!Array.isArray(input) || input.length < 2) {
+    throw new Error('"cfg.io" must be [inputColor, outputColor].')
+  }
+
+  const [inputColor, outputColor] = input
+  if (typeof inputColor !== 'string' || !inputColor.trim()) {
+    throw new Error('"cfg.io[0]" must be a non-empty string.')
+  }
+  if (typeof outputColor !== 'string' || !outputColor.trim()) {
+    throw new Error('"cfg.io[1]" must be a non-empty string.')
+  }
+
+  return [inputColor.trim(), outputColor.trim()]
+}
+
+function applyAutoLayout(nodes: ParsedGraphNodeTuple[], links: GraphLinkTuple[]): GraphNodeTuple[] {
+  const cellWidth = NODE_WIDTH + 140
+  const cellHeight = NODE_MAX_HEIGHT + 80
+  const occupied = new Set<string>()
+  const assigned: GraphNodeTuple[] = nodes.map(([id, title, description, pos]) => [
+    id,
+    title,
+    description,
+    pos ?? [0, 0],
+  ])
+
+  assigned.forEach(([, , , [x, y]], index) => {
+    if (nodes[index][3]) {
+      occupied.add(positionKey(x, y, cellWidth, cellHeight))
+    }
+  })
+
+  const levels = calculateNodeLevels(nodes.length, links)
+  const rowCounters = new Map<number, number>()
+
+  assigned.forEach((node, index) => {
+    if (nodes[index][3]) {
+      return
+    }
+
+    const preferredColumn = levels[index]
+    let row = rowCounters.get(preferredColumn) ?? 0
+    let position = gridPosition(preferredColumn, row, cellWidth, cellHeight)
+
+    while (occupied.has(positionKey(position[0], position[1], cellWidth, cellHeight))) {
+      row += 1
+      position = gridPosition(preferredColumn, row, cellWidth, cellHeight)
+    }
+
+    rowCounters.set(preferredColumn, row + 1)
+    occupied.add(positionKey(position[0], position[1], cellWidth, cellHeight))
+    node[3] = position
+  })
+
+  return assigned
+}
+
+function calculateNodeLevels(nodeCount: number, links: GraphLinkTuple[]) {
+  const incomingCount = Array.from({ length: nodeCount }, () => 0)
+  const outgoing = Array.from({ length: nodeCount }, () => [] as number[])
+
+  for (const [from, , to] of links) {
+    outgoing[from].push(to)
+    incomingCount[to] += 1
+  }
+
+  const queue: number[] = []
+  const levels = Array.from({ length: nodeCount }, () => 0)
+
+  for (let index = 0; index < nodeCount; index += 1) {
+    if (incomingCount[index] === 0) {
+      queue.push(index)
+    }
+  }
+
+  let cursor = 0
+  while (cursor < queue.length) {
+    const current = queue[cursor]
+    cursor += 1
+
+    for (const next of outgoing[current]) {
+      levels[next] = Math.max(levels[next], levels[current] + 1)
+      incomingCount[next] -= 1
+      if (incomingCount[next] === 0) {
+        queue.push(next)
+      }
+    }
+  }
+
+  let fallbackLevel = Math.max(0, ...levels)
+  for (let index = 0; index < nodeCount; index += 1) {
+    if (incomingCount[index] > 0 && levels[index] === 0) {
+      fallbackLevel += 1
+      levels[index] = fallbackLevel
+    }
+  }
+
+  return levels
+}
+
+function gridPosition(column: number, row: number, cellWidth: number, cellHeight: number): [number, number] {
+  return [column * cellWidth, row * cellHeight]
+}
+
+function positionKey(x: number, y: number, cellWidth: number, cellHeight: number) {
+  return `${Math.round(x / cellWidth)}:${Math.round(y / cellHeight)}`
+}
+
+function intOrThrow(value: unknown, message: string) {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new Error(message)
+  }
+  return value
+}
+
+function positiveIntOrThrow(value: unknown, message: string) {
+  const result = intOrThrow(value, message)
+  if (result < 1) {
+    throw new Error(message)
+  }
+  return result
+}
+
+function numberOrThrow(value: unknown, message: string) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(message)
+  }
+  return value
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
