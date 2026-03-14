@@ -1,5 +1,4 @@
 import { Rectangle } from 'pixi.js'
-import { NODE_WIDTH } from './model'
 import { clamp } from './utils'
 
 export interface ViewState {
@@ -57,12 +56,13 @@ export function getFitViewForNodes(params: {
   nodeIndexes: number[]
   nodes: Array<[string, string, string, [number, number]]>
   screen: ScreenSize
+  getNodeWidth: (index: number) => number
   getNodeHeight: (index: number) => number
   minZoom: number
   maxZoom: number
   worldPadding: number
 }) {
-  const { nodeIndexes, nodes, screen, getNodeHeight, minZoom, maxZoom, worldPadding } = params
+  const { nodeIndexes, nodes, screen, getNodeWidth, getNodeHeight, minZoom, maxZoom, worldPadding } = params
 
   if (!nodeIndexes.length) {
     return {
@@ -86,7 +86,7 @@ export function getFitViewForNodes(params: {
     const [, , , [x, y]] = node
     minX = Math.min(minX, x)
     minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x + NODE_WIDTH)
+    maxX = Math.max(maxX, x + getNodeWidth(index))
     maxY = Math.max(maxY, y + getNodeHeight(index))
   })
 

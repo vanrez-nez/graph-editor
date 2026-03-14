@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, type Ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
 import { BaseButton } from './ui'
@@ -9,16 +10,10 @@ import ConnectionDetails from './ConnectionDetails.vue'
 
 const ui = useUIStore()
 const graph = useGraphStore()
+const { activePanel, selectedLinkIndex } = storeToRefs(graph)
 const resizeApp = inject<() => void>('resizeApp')!
 
 const toggleLabel = computed(() => ui.panelCollapsed ? '\u2039' : '\u203A')
-
-const activePanel = computed(() => {
-  const s = graph.graphStoreInstance
-  if (s.selectedLink !== null) return 'connection'
-  if (s.selectedNode !== null) return 'node'
-  return 'document'
-})
 
 function toggle() {
   ui.togglePanel()
@@ -30,7 +25,7 @@ function toggle() {
   <aside class="container-panel" :class="{ collapsed: ui.panelCollapsed }">
     <BaseButton icon class="container-panel-toggle" @click="toggle">{{ toggleLabel }}</BaseButton>
     <div class="container-panel-content">
-      <ConnectionDetails v-if="activePanel === 'connection'" />
+      <ConnectionDetails v-if="activePanel === 'connection'" :key="selectedLinkIndex ?? 'connection'" />
       <NodeDetails v-else-if="activePanel === 'node'" />
       <DocumentDetails v-else />
     </div>

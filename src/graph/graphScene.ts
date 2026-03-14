@@ -17,6 +17,7 @@ export interface NodeView {
   content: Container
   contentMask: Graphics
   title: Text
+  width: number
   height: number
   slotsActive: boolean
 }
@@ -113,6 +114,7 @@ export function createNodeView(params: CreateNodeViewParams): NodeView {
     content,
     contentMask,
     title: titleView,
+    width: NODE_WIDTH,
     height: NODE_HEIGHT,
     slotsActive: false,
   }

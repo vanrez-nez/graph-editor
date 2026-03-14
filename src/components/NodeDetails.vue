@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, inject, ref, type Ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { createElement, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
-import { BaseButton, BaseInput, BaseTabs } from './ui'
+import { BaseButton, BaseInput, BaseTabs, BaseTextarea } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkRow from './LinkRow.vue'
 
 const graph = useGraphStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
+const { selectedNodeIndex } = storeToRefs(graph)
 
-const nodeIndex = computed(() => graph.graphStoreInstance.selectedNode!)
+const nodeIndex = computed(() => selectedNodeIndex.value!)
 const node = computed(() => graph.graphStoreInstance.nodes[nodeIndex.value])
 const trashHtml = createElement(Trash2).outerHTML
 
@@ -32,6 +34,14 @@ const nodeTitle = computed({
   set: (val: string) => {
     graph.snapshotField('title')
     graph.updateNode(nodeIndex.value, { title: val }, editor.value ?? undefined)
+  },
+})
+
+const nodeDescription = computed({
+  get: () => node.value?.[2] ?? '',
+  set: (val: string) => {
+    graph.snapshotField('description')
+    graph.updateNode(nodeIndex.value, { description: val }, editor.value ?? undefined)
   },
 })
 
@@ -60,6 +70,15 @@ const activeLinks = computed(() =>
     <div class="field">
       <label for="node-title">Title</label>
       <BaseInput id="node-title" v-model="nodeTitle" />
+    </div>
+    <div class="field">
+      <label for="node-description">Description</label>
+      <BaseTextarea
+        id="node-description"
+        v-model="nodeDescription"
+        rows="4"
+        placeholder="Add a node description…"
+      />
     </div>
     <div class="menu-divider"></div>
     <BaseTabs v-model="activeConnectionTab" :tabs="connectionTabs" />

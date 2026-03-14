@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, inject, type Ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { createElement, Trash2, ArrowLeft, Settings2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
@@ -10,16 +11,16 @@ import LinkChain from './LinkChain.vue'
 const graph = useGraphStore()
 const ui = useUIStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
+const { selectedLinkIndex } = storeToRefs(graph)
 
-const store = computed(() => graph.graphStoreInstance)
-const linkIndex = computed(() => store.value.selectedLink!)
-const link = computed(() => store.value.links[linkIndex.value])
-const fromNode = computed(() => store.value.nodes[link.value[0]])
-const toNode = computed(() => store.value.nodes[link.value[2]])
-const relationLabel = computed(() => store.value.getRelationLabel(link.value[1]))
-const relationColor = computed(() => store.value.getRelationColor(link.value[1]))
+const linkIndex = computed(() => selectedLinkIndex.value!)
+const link = computed(() => graph.graphStoreInstance.links[linkIndex.value])
+const fromNode = computed(() => graph.graphStoreInstance.nodes[link.value[0]])
+const toNode = computed(() => graph.graphStoreInstance.nodes[link.value[2]])
+const relationLabel = computed(() => graph.graphStoreInstance.getRelationLabel(link.value[1]))
+const relationColor = computed(() => graph.graphStoreInstance.getRelationColor(link.value[1]))
 
-const relationOptions = computed(() => store.value.relationTypes.map(([label]) => label))
+const relationOptions = computed(() => graph.graphStoreInstance.relationTypes.map(([label]) => label))
 const showBack = computed(() => ui.connectionSourceNode !== null)
 
 const relationInput = ref(relationLabel.value)
@@ -32,8 +33,8 @@ function onRelationInput() {
 }
 
 function backToNode() {
-  if (ui.connectionSourceNode !== null && ui.connectionSourceNode < store.value.nodes.length) {
-    store.value.setNodeSelection(ui.connectionSourceNode)
+  if (ui.connectionSourceNode !== null && ui.connectionSourceNode < graph.graphStoreInstance.nodes.length) {
+    graph.graphStoreInstance.setNodeSelection(ui.connectionSourceNode)
     editor.value?.refreshHighlights()
     graph.clearSnapshotField()
     graph.notify()

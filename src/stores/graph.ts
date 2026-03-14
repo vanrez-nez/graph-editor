@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, shallowRef, triggerRef } from 'vue'
+import { computed, ref, shallowRef, triggerRef } from 'vue'
 import { GraphStore, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import { createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
@@ -30,6 +30,13 @@ export const useGraphStore = defineStore('graph', () => {
   const graphStoreInstance = shallowRef(new GraphStore(saved ?? createSampleGraph()))
 
   const dirty = ref(false)
+  const selectedNodeIndex = ref<number | null>(graphStoreInstance.value.selectedNode)
+  const selectedLinkIndex = ref<number | null>(graphStoreInstance.value.selectedLink)
+  const activePanel = computed<'document' | 'node' | 'connection'>(() => {
+    if (selectedLinkIndex.value !== null) return 'connection'
+    if (selectedNodeIndex.value !== null) return 'node'
+    return 'document'
+  })
 
   const undoStack: GraphData[] = []
   const redoStack: GraphData[] = []
@@ -43,7 +50,13 @@ export const useGraphStore = defineStore('graph', () => {
     } catch { /* storage full or unavailable */ }
   }, 500)
 
+  function syncSelectionState() {
+    selectedNodeIndex.value = graphStoreInstance.value.selectedNode
+    selectedLinkIndex.value = graphStoreInstance.value.selectedLink
+  }
+
   function notify() {
+    syncSelectionState()
     triggerRef(graphStoreInstance)
     dirty.value = true
     persist()
@@ -342,6 +355,9 @@ export const useGraphStore = defineStore('graph', () => {
 
   return {
     graphStoreInstance,
+    selectedNodeIndex,
+    selectedLinkIndex,
+    activePanel,
     getStore,
     snapshot,
     snapshotField,

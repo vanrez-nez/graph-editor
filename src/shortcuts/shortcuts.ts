@@ -65,6 +65,15 @@ export const shortcuts: ShortcutDescriptor[] = [
     category: 'navigation',
   },
   {
+    id: 'pan-wheel',
+    code: 'Wheel',
+    modifiers: [],
+    mode: 'press',
+    label: 'Pan with scroll',
+    displayKey: 'Wheel',
+    category: 'navigation',
+  },
+  {
     id: 'fit-to-graph',
     code: 'Digit0',
     modifiers: ['mod'],
@@ -89,6 +98,15 @@ export const shortcuts: ShortcutDescriptor[] = [
     mode: 'press',
     label: 'Zoom out',
     displayKey: 'Cmd+-',
+    category: 'view',
+  },
+  {
+    id: 'zoom-wheel',
+    code: 'Wheel',
+    modifiers: ['mod'],
+    mode: 'press',
+    label: 'Zoom at cursor',
+    displayKey: 'Ctrl+Wheel',
     category: 'view',
   },
   {

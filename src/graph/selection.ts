@@ -1,5 +1,5 @@
 import { Rectangle } from 'pixi.js'
-import { NODE_WIDTH, type GraphNodeTuple } from './model'
+import type { GraphNodeTuple } from './model'
 import { intersectsRect } from './nodePlacement'
 
 export function getConnectedNodesForSelection(
@@ -32,14 +32,15 @@ export function getMarqueeSelection(params: {
   baseSelection: Set<number>
   rect: Rectangle
   nodes: GraphNodeTuple[]
+  getNodeWidth: (index: number) => number
   getNodeHeight: (index: number) => number
 }) {
-  const { baseSelection, rect, nodes, getNodeHeight } = params
+  const { baseSelection, rect, nodes, getNodeWidth, getNodeHeight } = params
   const selection = new Set(baseSelection)
 
   for (let index = 0; index < nodes.length; index += 1) {
     const [, , , [x, y]] = nodes[index]
-    const nodeRect = new Rectangle(x, y, NODE_WIDTH, getNodeHeight(index))
+    const nodeRect = new Rectangle(x, y, getNodeWidth(index), getNodeHeight(index))
     if (intersectsRect(rect, nodeRect)) {
       selection.add(index)
     }

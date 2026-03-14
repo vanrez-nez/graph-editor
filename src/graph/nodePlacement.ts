@@ -1,5 +1,7 @@
 import { Rectangle } from 'pixi.js'
-import { NODE_WIDTH, type GraphNodeTuple } from './model'
+import type { GraphNodeTuple } from './model'
+
+const NODE_SEPARATION_GAP = 32
 
 export function intersectsRect(a: Rectangle, b: Rectangle) {
   return (
@@ -16,23 +18,35 @@ export function resolveNodeGroupMove(params: {
   deltaX: number
   deltaY: number
   nodes: GraphNodeTuple[]
+  getNodeWidth: (index: number) => number
   getNodeHeight: (index: number) => number
 }) {
   const { deltaX, deltaY } = params
-  const attempts: Array<[number, number]> = [
-    [deltaX, deltaY],
-    [deltaX, 0],
-    [0, deltaY],
-    [0, 0],
-  ]
-
-  for (const [attemptX, attemptY] of attempts) {
-    if (!wouldOverlapNodeGroup({ ...params, deltaX: attemptX, deltaY: attemptY })) {
-      return [attemptX, attemptY] as [number, number]
-    }
+  if (!wouldOverlapNodeGroup({ ...params, deltaX, deltaY })) {
+    return [deltaX, deltaY]
   }
 
-  return [0, 0] as [number, number]
+  let low = 0
+  let high = 1
+  let bestX = 0
+  let bestY = 0
+
+  for (let iteration = 0; iteration < 12; iteration += 1) {
+    const mid = (low + high) / 2
+    const testX = deltaX * mid
+    const testY = deltaY * mid
+
+    if (wouldOverlapNodeGroup({ ...params, deltaX: testX, deltaY: testY })) {
+      high = mid
+      continue
+    }
+
+    low = mid
+    bestX = testX
+    bestY = testY
+  }
+
+  return [bestX, bestY]
 }
 
 export function wouldOverlapNodeGroup(params: {
@@ -41,17 +55,21 @@ export function wouldOverlapNodeGroup(params: {
   deltaX: number
   deltaY: number
   nodes: GraphNodeTuple[]
+  getNodeWidth: (index: number) => number
   getNodeHeight: (index: number) => number
 }) {
-  const { nodeIndexes, originPositions, deltaX, deltaY, nodes, getNodeHeight } = params
+  const { nodeIndexes, originPositions, deltaX, deltaY, nodes, getNodeWidth, getNodeHeight } = params
   const movingSet = new Set(nodeIndexes)
   const movingBounds = nodeIndexes.map((nodeIndex) => {
     const [originX, originY] = originPositions.get(nodeIndex) ?? nodes[nodeIndex][3]
-    return new Rectangle(
-      originX + deltaX,
-      originY + deltaY,
-      NODE_WIDTH,
-      getNodeHeight(nodeIndex),
+    return expandRect(
+      new Rectangle(
+        originX + deltaX,
+        originY + deltaY,
+        getNodeWidth(nodeIndex),
+        getNodeHeight(nodeIndex),
+      ),
+      NODE_SEPARATION_GAP,
     )
   })
 
@@ -62,7 +80,10 @@ export function wouldOverlapNodeGroup(params: {
       }
 
       const [, , , [otherX, otherY]] = nodes[index]
-      const otherBounds = new Rectangle(otherX, otherY, NODE_WIDTH, getNodeHeight(index))
+      const otherBounds = expandRect(
+        new Rectangle(otherX, otherY, getNodeWidth(index), getNodeHeight(index)),
+        NODE_SEPARATION_GAP,
+      )
       if (intersectsRect(movingRect, otherBounds)) {
         return true
       }
@@ -70,4 +91,14 @@ export function wouldOverlapNodeGroup(params: {
   }
 
   return false
+}
+
+function expandRect(rect: Rectangle, padding: number) {
+  const inset = padding / 2
+  return new Rectangle(
+    rect.x - inset,
+    rect.y - inset,
+    rect.width + padding,
+    rect.height + padding,
+  )
 }

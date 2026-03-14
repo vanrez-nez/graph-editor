@@ -20,6 +20,7 @@ import {
   routeEdgeSegments,
   type EdgeEndpoint,
 } from './edgeRouting'
+import { createEdgeHitArea } from './edgeHitArea'
 import {
   createSlotDragState,
   getDraggedExistingLinkEndpoints,
@@ -128,6 +129,7 @@ const ALPHA_LERP_SPEED = 0.18
 const ALPHA_EPSILON = 0.005
 const DIM_NODE_ALPHA = 0.35
 const DIM_EDGE_ALPHA = 0.25
+const EDGE_HIT_TOLERANCE = 10
 
 const TITLE_STYLE = new TextStyle({
   fontFamily: 'Menlo, Monaco, Consolas, monospace',
@@ -478,7 +480,7 @@ export class GraphEditor {
       isHoverLinked,
     })
 
-    renderNodeFrameBackground(view.frame, nodeHeight, frameStyle, NODE_WIDTH)
+    renderNodeFrameBackground(view.frame, nodeHeight, frameStyle, this.getNodeWidth(index))
     const slotsActive = frameStyle.slotsActive
     this.drawSlotMarkers(index, view.frame, slotsActive)
     if (view.slotsActive !== slotsActive) {
@@ -498,7 +500,7 @@ export class GraphEditor {
 
     clearSlotLayer(view)
 
-    if (!active || this.zoom < 0.45) {
+    if (!active) {
       return
     }
 
@@ -574,6 +576,7 @@ export class GraphEditor {
       })
     }
     const segments = view.segments
+    view.graphics.hitArea = createEdgeHitArea(segments, EDGE_HIT_TOLERANCE)
 
     const selectedNodes = this.getSelectedNodeSet()
     const selectedLink = this.store.selectedLink
@@ -648,7 +651,8 @@ export class GraphEditor {
     const anchorX = nx + localPoint.x
     const anchorY = ny + localPoint.y
 
-    const assignment = slotAssignments[0] ?? null
+    const slotAssignmentsAtSource = this.getSlotAssignmentsForSource(nodeIndex, side, slotIndex, slotAssignments)
+    const assignment = this.getDraggedSlotAssignment(slotAssignmentsAtSource)
     const role: LinkRole = assignment
       ? assignment.role
       : (side === 'left' || side === 'top' ? 'target' : 'source')
@@ -656,6 +660,13 @@ export class GraphEditor {
     const relIndex = linkIndex !== null
       ? this.store.links[linkIndex][1]
       : (this.store.relationTypes[0] ? 0 : -1)
+
+    if (linkIndex !== null) {
+      this.selectedNodes.clear()
+      this.store.setLinkSelection(linkIndex)
+      this.refreshHighlights()
+      this.callbacks.onSelectionChange?.()
+    }
 
     this.slotDragState = createSlotDragState({
       pointerId: event.pointerId,
@@ -670,9 +681,39 @@ export class GraphEditor {
     })
   }
 
+  private getSlotAssignmentsForSource(
+    nodeIndex: number,
+    side: SlotSide,
+    slotIndex: number,
+    fallbackAssignments: ConnectorAssignment[],
+  ) {
+    if (fallbackAssignments.length > 0) {
+      return fallbackAssignments
+    }
+
+    const grouped = groupConnectorAssignmentsBySlot(this.getConnectorAssignments(nodeIndex)[side])
+    return grouped.get(slotIndex) ?? []
+  }
+
+  private getDraggedSlotAssignment(assignments: ConnectorAssignment[]) {
+    if (!assignments.length) {
+      return null
+    }
+
+    const selectedLink = this.store.selectedLink
+    if (selectedLink !== null) {
+      const selectedAssignment = assignments.find((assignment) => assignment.linkIndex === selectedLink)
+      if (selectedAssignment) {
+        return selectedAssignment
+      }
+    }
+
+    return assignments[0] ?? null
+  }
+
   private getSlotPointerTarget(nodeIndex: number, localX: number, localY: number): SlotPointerTarget | null {
     const view = this.nodeViews.get(nodeIndex)
-    if (!view || !view.slotsActive || this.zoom < 0.45) {
+    if (!view || !view.slotsActive) {
       return null
     }
 
@@ -686,6 +727,10 @@ export class GraphEditor {
   }
 
   private readonly handleStagePointerDown = (event: FederatedPointerEvent) => {
+    if (event.target !== this.app.stage) {
+      return
+    }
+
     this.stopViewAnimation()
     if (this.spacePressed) {
       this.panState = createPanState(
@@ -913,10 +958,22 @@ export class GraphEditor {
   private readonly handleWheel = (event: WheelEvent) => {
     event.preventDefault()
     this.stopViewAnimation()
+
+    if (!event.ctrlKey) {
+      const panFactor = 0.5
+      this.setView(
+        this.viewX - event.deltaX * panFactor,
+        this.viewY - event.deltaY * panFactor,
+        this.zoom,
+      )
+      return
+    }
+
     const rect = this.app.canvas.getBoundingClientRect()
     const screenX = event.clientX - rect.left
     const screenY = event.clientY - rect.top
-    const delta = event.deltaY < 0 ? 1.1 : 0.9
+    const zoomDelta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+    const delta = zoomDelta < 0 ? 1.1 : 0.9
     this.zoomAt(screenX, screenY, this.zoom * delta)
   }
 
@@ -993,6 +1050,7 @@ export class GraphEditor {
       nodeIndexes,
       nodes: this.store.nodes,
       screen: this.app.screen,
+      getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
       minZoom: MIN_ZOOM,
       maxZoom,
@@ -1131,6 +1189,7 @@ export class GraphEditor {
       baseSelection: this.marqueeState.baseSelection,
       rect,
       nodes: this.store.nodes,
+      getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
 
@@ -1405,12 +1464,33 @@ export class GraphEditor {
 
     for (const [index, view] of this.nodeViews) {
       const [, , , [x, y]] = this.store.nodes[index]
-      const visible = intersectsRect(padded, new Rectangle(x, y, NODE_WIDTH, this.getNodeHeight(index)))
+      const visible = intersectsRect(padded, new Rectangle(x, y, this.getNodeWidth(index), this.getNodeHeight(index)))
       view.container.visible = visible
     }
 
     for (const [, view] of this.edgeViews) {
       view.graphics.visible = intersectsRect(padded, view.bounds)
+    }
+
+    if (this.hoveredSlot !== null) {
+      const hoveredSlotView = this.nodeViews.get(this.hoveredSlot.nodeIndex)
+      if (!hoveredSlotView?.container.visible) {
+        this.setHoveredSlot(null)
+      }
+    }
+
+    if (this.hoveredNode !== null) {
+      const hoveredNodeView = this.nodeViews.get(this.hoveredNode)
+      if (!hoveredNodeView?.container.visible) {
+        this.setHoveredNode(null)
+      }
+    }
+
+    if (this.hoveredLink !== null) {
+      const hoveredEdgeView = this.edgeViews.get(this.hoveredLink)
+      if (!hoveredEdgeView?.graphics.visible) {
+        this.setHoveredLink(null)
+      }
     }
   }
 
@@ -1420,6 +1500,10 @@ export class GraphEditor {
 
   private worldToScreen(worldX: number, worldY: number) {
     return worldToScreen(this.getViewState(), worldX, worldY)
+  }
+
+  private getNodeWidth(index: number) {
+    return this.nodeViews.get(index)?.width ?? NODE_WIDTH
   }
 
   private getNodeHeight(index: number) {
@@ -1433,15 +1517,17 @@ export class GraphEditor {
     }
 
     const titleY = 10
+    const nextWidth = NODE_WIDTH
     const measuredHeight = Math.ceil(titleY + view.title.height + 14)
     const nextHeight = clamp(measuredHeight, NODE_HEIGHT, NODE_MAX_HEIGHT)
 
     view.title.position.set(12, titleY)
+    view.width = nextWidth
     view.height = nextHeight
-    view.container.hitArea = new Rectangle(-12, -12, NODE_WIDTH + 24, nextHeight + 24)
+    view.container.hitArea = new Rectangle(-12, -12, nextWidth + 24, nextHeight + 24)
 
     view.contentMask.clear()
-    view.contentMask.rect(10, 8, NODE_WIDTH - 20, nextHeight - 18).fill({ color: 0xffffff, alpha: 1 })
+    view.contentMask.rect(10, 8, nextWidth - 20, nextHeight - 18).fill({ color: 0xffffff, alpha: 1 })
   }
 
   private resolveNodeGroupMove(
@@ -1456,6 +1542,7 @@ export class GraphEditor {
       deltaX,
       deltaY,
       nodes: this.store.nodes,
+      getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
   }
