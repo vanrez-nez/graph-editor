@@ -246,6 +246,29 @@ export class GraphStore {
     this.rebuildAdjacency()
   }
 
+  removeNode(index: number) {
+    if (index < 0 || index >= this.nodes.length) {
+      return
+    }
+    for (let i = this.links.length - 1; i >= 0; i--) {
+      if (this.links[i][0] === index || this.links[i][2] === index) {
+        this.links.splice(i, 1)
+      }
+    }
+    this.nodes.splice(index, 1)
+    for (const link of this.links) {
+      if (link[0] > index) link[0]--
+      if (link[2] > index) link[2]--
+    }
+    this.rebuildAdjacency()
+  }
+
+  restoreData(data: GraphData) {
+    this.data = data
+    this.clearSelection()
+    this.rebuildAdjacency()
+  }
+
   getConnectedNodeSet(index: number | null) {
     const connected = new Set<number>()
     if (index === null) {

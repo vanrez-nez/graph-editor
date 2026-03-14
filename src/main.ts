@@ -1,7 +1,14 @@
 import { Application } from 'pixi.js'
 import { addFpsDisplay } from './components/fps'
+import { createMenu } from './components/menu'
+import { createSidebar } from './components/sidebar'
+import { createFloatingPanel } from './components/floating-panel'
+import { createNodeDetails } from './components/node-details'
+import { createConnectionDetails } from './components/connection-details'
+import { createElement, Trash2 } from 'lucide'
 import { GraphEditor } from './graph/editor'
 import { GraphStore, normalizeGraphData } from './graph/model'
+import { UndoManager } from './graph/undo'
 import { createSampleGraph } from './graph/sample'
 import './style.css'
 
@@ -9,83 +16,43 @@ const root = document.getElementById('app')!
 root.innerHTML = `
   <div class="app-shell">
     <section class="canvas-shell">
-      <div class="toolbar">
-        <div class="toolbar-group">
-          <button data-action="load">Load JSON</button>
-          <button data-action="save">Save JSON</button>
-          <button data-action="sample">Sample</button>
-        </div>
-        <div class="toolbar-group">
-          <button data-action="zoom-out">-</button>
-          <button data-action="zoom-in">+</button>
-          <button data-action="fit">Fit</button>
-        </div>
-        <div class="toolbar-group toolbar-snap">
-          <label>
-            <input data-field="snap-on" type="checkbox" />
-            Snap
-          </label>
-          <input data-field="snap-size" type="number" min="1" step="1" />
-        </div>
+      <div class="zoom-controls">
+        <button data-action="zoom-out">−</button>
+        <button data-action="fit">Fit</button>
+        <button data-action="zoom-in">+</button>
       </div>
       <div class="canvas-host" data-canvas-host></div>
       <input data-field="file-input" type="file" accept="application/json,.json" hidden />
     </section>
-    <aside class="sidebar">
-      <section class="panel">
-        <h2>Selection</h2>
-        <div class="field">
-          <label for="selection-kind">Type</label>
-          <input id="selection-kind" data-field="selection-kind" type="text" disabled />
-        </div>
-        <div class="field">
-          <label for="selection-relation">Relation</label>
-          <input id="selection-relation" data-field="selection-relation" type="text" disabled />
-        </div>
-        <div class="field">
-          <label for="selection-connection">Connection</label>
-          <input id="selection-connection" data-field="selection-connection" type="text" disabled />
-        </div>
-        <div class="field">
-          <label for="node-id">Node</label>
-          <input id="node-id" data-field="node-id" type="text" disabled />
-        </div>
-        <div class="field">
-          <label for="node-title">Title</label>
-          <input id="node-title" data-field="node-title" type="text" />
-        </div>
-        <div class="field">
-          <label for="node-description">Description</label>
-          <textarea id="node-description" data-field="node-description" rows="6"></textarea>
-        </div>
-      </section>
-      <section class="panel">
-        <h2>Connections</h2>
-        <div class="field">
-          <label for="target-node">Target node</label>
-          <select id="target-node" data-field="target-node"></select>
-        </div>
-        <div class="field">
-          <label for="relation-type">Relation type</label>
-          <select id="relation-type" data-field="relation-type"></select>
-        </div>
-        <div class="field">
-          <label for="new-relation">New relation label</label>
-          <input id="new-relation" data-field="new-relation" type="text" placeholder="depends_on" />
-        </div>
-        <button class="wide-button" data-action="add-link">Add outgoing connection</button>
-        <div class="list-section">
-          <h3>Outgoing</h3>
-          <div class="link-list" data-field="outgoing-list"></div>
-        </div>
-        <div class="list-section">
-          <h3>Incoming</h3>
-          <div class="link-list" data-field="incoming-list"></div>
-        </div>
-      </section>
-    </aside>
+    <div class="sidebar-backdrop" data-field="sidebar-backdrop"></div>
+    <div class="status-bar" data-field="status-bar"></div>
   </div>
 `
+const appShell = mustQuery<HTMLElement>(root, '.app-shell')
+appShell.appendChild(createSidebar())
+
+const canvasShell = mustQuery<HTMLElement>(root, '.canvas-shell')
+canvasShell.prepend(createMenu())
+
+const floatingPanel = createFloatingPanel()
+const nodeDetailsEl = createNodeDetails()
+const connectionDetailsEl = createConnectionDetails()
+canvasShell.appendChild(floatingPanel)
+
+const sidebar = mustQuery<HTMLElement>(root, '.sidebar')
+const sidebarBackdrop = mustQuery<HTMLElement>(root, '[data-field="sidebar-backdrop"]')
+const menuAnchor = mustQuery<HTMLElement>(root, '.menu-anchor')
+
+function setSidebarOpen(open: boolean) {
+  sidebar.classList.toggle('open', open)
+  sidebarBackdrop.classList.toggle('open', open)
+  menuAnchor.classList.toggle('sidebar-open', open)
+}
+
+const statusBar = mustQuery<HTMLElement>(root, '[data-field="status-bar"]')
+
+sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false))
+
 
 const app = new Application()
 const canvasHost = mustQuery<HTMLElement>(root, '[data-canvas-host]')
@@ -99,39 +66,97 @@ canvasHost.appendChild(app.canvas)
 addFpsDisplay(app)
 
 let store = new GraphStore(createSampleGraph())
+const undoManager = new UndoManager()
+let lastSnapshotField: string | null = null
 
 const editor = new GraphEditor(app, store, {
   onSelectionChange: () => {
     syncFormFromStore()
+  },
+  onGraphChange: () => {
+    refreshStatusBar()
+  },
+  onDeleteSelection: () => {
+    if (store.selectedLink !== null) {
+      undoManager.snapshot(store.data)
+      store.removeLink(store.selectedLink)
+      editor.rebuildEdges()
+      syncFormFromStore()
+    } else if (store.selectedNode !== null) {
+      undoManager.snapshot(store.data)
+      store.removeNode(store.selectedNode)
+      store.clearSelection()
+      editor.rebuild()
+      syncFormFromStore()
+    }
+  },
+  onUndo: () => {
+    const previous = undoManager.undo(store.data)
+    if (previous) {
+      store.restoreData(previous)
+      editor.rebuild()
+      syncFormFromStore()
+    }
+  },
+  onRedo: () => {
+    const next = undoManager.redo(store.data)
+    if (next) {
+      store.restoreData(next)
+      editor.rebuild()
+      syncFormFromStore()
+    }
+  },
+  onDragStart: () => {
+    undoManager.snapshot(store.data)
+  },
+  onDragMove: () => {
+    refreshStatusBar()
   },
 })
 
 const fileInput = mustQuery<HTMLInputElement>(root, '[data-field="file-input"]')
 const snapToggle = mustQuery<HTMLInputElement>(root, '[data-field="snap-on"]')
 const snapSize = mustQuery<HTMLInputElement>(root, '[data-field="snap-size"]')
-const selectionKindInput = mustQuery<HTMLInputElement>(root, '[data-field="selection-kind"]')
-const selectionRelationInput = mustQuery<HTMLInputElement>(root, '[data-field="selection-relation"]')
-const selectionConnectionInput = mustQuery<HTMLInputElement>(root, '[data-field="selection-connection"]')
-const nodeIdInput = mustQuery<HTMLInputElement>(root, '[data-field="node-id"]')
-const nodeTitleInput = mustQuery<HTMLInputElement>(root, '[data-field="node-title"]')
-const nodeDescriptionInput = mustQuery<HTMLTextAreaElement>(root, '[data-field="node-description"]')
-const targetNodeSelect = mustQuery<HTMLSelectElement>(root, '[data-field="target-node"]')
-const relationTypeSelect = mustQuery<HTMLSelectElement>(root, '[data-field="relation-type"]')
-const newRelationInput = mustQuery<HTMLInputElement>(root, '[data-field="new-relation"]')
-const outgoingList = mustQuery<HTMLDivElement>(root, '[data-field="outgoing-list"]')
-const incomingList = mustQuery<HTMLDivElement>(root, '[data-field="incoming-list"]')
-const addLinkButton = mustQuery<HTMLButtonElement>(root, '[data-action="add-link"]')
+
+// Node details inputs (inside nodeDetailsEl)
+const nodeIdInput = mustQuery<HTMLInputElement>(nodeDetailsEl, '[data-field="node-id"]')
+const nodeTitleInput = mustQuery<HTMLInputElement>(nodeDetailsEl, '[data-field="node-title"]')
+const nodeDescriptionInput = mustQuery<HTMLTextAreaElement>(nodeDetailsEl, '[data-field="node-description"]')
+const targetNodeSelect = mustQuery<HTMLSelectElement>(nodeDetailsEl, '[data-field="target-node"]')
+const relationTypeSelect = mustQuery<HTMLSelectElement>(nodeDetailsEl, '[data-field="relation-type"]')
+const newRelationInput = mustQuery<HTMLInputElement>(nodeDetailsEl, '[data-field="new-relation"]')
+const outgoingList = mustQuery<HTMLDivElement>(nodeDetailsEl, '[data-field="outgoing-list"]')
+const incomingList = mustQuery<HTMLDivElement>(nodeDetailsEl, '[data-field="incoming-list"]')
+const addLinkButton = mustQuery<HTMLButtonElement>(nodeDetailsEl, '[data-action="add-link"]')
+
+// Connection details inputs (inside connectionDetailsEl)
+const selectionRelationInput = mustQuery<HTMLInputElement>(connectionDetailsEl, '[data-field="selection-relation"]')
+const selectionConnectionInput = mustQuery<HTMLInputElement>(connectionDetailsEl, '[data-field="selection-connection"]')
+const removeLinkButton = mustQuery<HTMLButtonElement>(connectionDetailsEl, '[data-action="remove-link"]')
+
+mustQuery<HTMLButtonElement>(root, '[data-action="sidebar-close"]').addEventListener('click', () => {
+  setSidebarOpen(false)
+})
+
+mustQuery<HTMLButtonElement>(root, '[data-action="menu-toggle"]').addEventListener('click', (e) => {
+  e.stopPropagation()
+  setSidebarOpen(true)
+})
 
 mustQuery<HTMLButtonElement>(root, '[data-action="load"]').addEventListener('click', () => {
+  setSidebarOpen(false)
   fileInput.click()
 })
 
 mustQuery<HTMLButtonElement>(root, '[data-action="save"]').addEventListener('click', () => {
+  setSidebarOpen(false)
   downloadGraphJson(store)
 })
 
 mustQuery<HTMLButtonElement>(root, '[data-action="sample"]').addEventListener('click', () => {
+  setSidebarOpen(false)
   store = new GraphStore(createSampleGraph())
+  undoManager.clear()
   editor.setStore(store)
   syncFormFromStore()
 })
@@ -161,6 +186,10 @@ nodeTitleInput.addEventListener('input', () => {
   if (index === null) {
     return
   }
+  if (lastSnapshotField !== 'title') {
+    undoManager.snapshot(store.data)
+    lastSnapshotField = 'title'
+  }
   store.updateNode(index, { title: nodeTitleInput.value })
   editor.refreshNode(index)
   refreshNodeOptions()
@@ -170,6 +199,10 @@ nodeDescriptionInput.addEventListener('input', () => {
   const index = store.selectedNode
   if (index === null) {
     return
+  }
+  if (lastSnapshotField !== 'description') {
+    undoManager.snapshot(store.data)
+    lastSnapshotField = 'description'
   }
   store.updateNode(index, { description: nodeDescriptionInput.value })
   editor.refreshNode(index)
@@ -196,8 +229,20 @@ addLinkButton.addEventListener('click', () => {
     ? store.ensureRelationType(newRelation)
     : Number(selectedRelation)
 
+  undoManager.snapshot(store.data)
   store.addLink(sourceIndex, relationIndex, targetIndex)
   newRelationInput.value = ''
+  editor.rebuildEdges()
+  syncFormFromStore()
+})
+
+removeLinkButton.addEventListener('click', () => {
+  const linkIndex = store.selectedLink
+  if (linkIndex === null) {
+    return
+  }
+  undoManager.snapshot(store.data)
+  store.removeLink(linkIndex)
   editor.rebuildEdges()
   syncFormFromStore()
 })
@@ -212,6 +257,7 @@ fileInput.addEventListener('change', async () => {
     const text = await file.text()
     const nextStore = new GraphStore(normalizeGraphData(JSON.parse(text)))
     store = nextStore
+    undoManager.clear()
     editor.setStore(store)
     syncFormFromStore()
   } catch (error) {
@@ -225,49 +271,73 @@ fileInput.addEventListener('change', async () => {
 syncFormFromStore()
 
 function syncFormFromStore() {
+  lastSnapshotField = null
   snapToggle.checked = store.snapEnabled
   snapSize.value = String(store.snapSize)
 
-  refreshNodeOptions()
-  refreshRelationOptions()
-  refreshSelectedNodeForm()
-  refreshLinkLists()
-}
-
-function refreshSelectedNodeForm() {
   const nodeIndex = store.selectedNode
   const linkIndex = store.selectedLink
-  const hasNodeSelection = nodeIndex !== null
-
-  nodeTitleInput.disabled = !hasNodeSelection
-  nodeDescriptionInput.disabled = !hasNodeSelection
-  targetNodeSelect.disabled = !hasNodeSelection
-  relationTypeSelect.disabled = !hasNodeSelection
-  newRelationInput.disabled = !hasNodeSelection
-  addLinkButton.disabled = !hasNodeSelection
 
   if (linkIndex !== null) {
-    const [from, rel, to] = store.links[linkIndex]
-    selectionKindInput.value = 'connection'
-    selectionRelationInput.value = store.getRelationLabel(rel)
-    selectionConnectionInput.value = `${store.nodes[from][1]} -> ${store.nodes[to][1]}`
-  } else if (hasNodeSelection) {
-    selectionKindInput.value = 'node'
-    selectionRelationInput.value = ''
-    selectionConnectionInput.value = ''
+    // Link selected — show connection details
+    swapPanelContent(connectionDetailsEl)
+    floatingPanel.classList.add('visible')
+    refreshConnectionDetails(linkIndex)
+  } else if (nodeIndex !== null) {
+    // Node selected — show node details
+    swapPanelContent(nodeDetailsEl)
+    floatingPanel.classList.add('visible')
+    refreshNodeOptions()
+    refreshRelationOptions()
+    refreshSelectedNodeForm(nodeIndex)
+    refreshLinkLists(nodeIndex)
   } else {
-    selectionKindInput.value = ''
-    selectionRelationInput.value = ''
-    selectionConnectionInput.value = ''
+    // Nothing selected — hide panel
+    floatingPanel.classList.remove('visible')
   }
 
-  if (!hasNodeSelection) {
-    nodeIdInput.value = ''
-    nodeTitleInput.value = ''
-    nodeDescriptionInput.value = ''
+  refreshStatusBar()
+}
+
+function refreshStatusBar() {
+  const multiCount = editor.selectedNodeCount
+  const nodeIndex = store.selectedNode
+  const linkIndex = store.selectedLink
+
+  if (multiCount > 1) {
+    statusBar.textContent = `${multiCount} nodes selected`
     return
   }
 
+  if (linkIndex !== null) {
+    const [from, rel, to] = store.links[linkIndex]
+    statusBar.textContent = `Connection: ${store.nodes[from][1]} —${store.getRelationLabel(rel)}→ ${store.nodes[to][1]}  ·  Del to remove`
+    return
+  }
+
+  if (nodeIndex !== null) {
+    const [, , , [x, y]] = store.nodes[nodeIndex]
+    statusBar.textContent = `x: ${Math.round(x)}  y: ${Math.round(y)}  ·  Del to remove  ·  Double-click to focus`
+    return
+  }
+
+  statusBar.textContent = `${store.nodes.length} nodes  ·  ${store.links.length} connections`
+}
+
+function swapPanelContent(content: HTMLElement) {
+  if (floatingPanel.firstChild !== content) {
+    floatingPanel.innerHTML = ''
+    floatingPanel.appendChild(content)
+  }
+}
+
+function refreshConnectionDetails(linkIndex: number) {
+  const [from, rel, to] = store.links[linkIndex]
+  selectionRelationInput.value = store.getRelationLabel(rel)
+  selectionConnectionInput.value = `${store.nodes[from][1]} → ${store.nodes[to][1]}`
+}
+
+function refreshSelectedNodeForm(nodeIndex: number) {
   const [id, title, description] = store.nodes[nodeIndex]
   nodeIdInput.value = id
   nodeTitleInput.value = title
@@ -320,19 +390,12 @@ function refreshRelationOptions() {
     ''
 }
 
-function refreshLinkLists() {
+function refreshLinkLists(nodeIndex: number) {
   outgoingList.innerHTML = ''
   incomingList.innerHTML = ''
 
-  const selected = store.selectedNode
-  if (selected === null) {
-    outgoingList.innerHTML = '<p class="empty-state">Select a node to inspect connections.</p>'
-    incomingList.innerHTML = '<p class="empty-state">Select a node to inspect connections.</p>'
-    return
-  }
-
-  renderLinkList(outgoingList, store.outgoing[selected] ?? [], 'outgoing')
-  renderLinkList(incomingList, store.incoming[selected] ?? [], 'incoming')
+  renderLinkList(outgoingList, store.outgoing[nodeIndex] ?? [], 'outgoing')
+  renderLinkList(incomingList, store.incoming[nodeIndex] ?? [], 'incoming')
 }
 
 function renderLinkList(container: HTMLDivElement, linkIndexes: number[], direction: 'outgoing' | 'incoming') {
@@ -359,8 +422,10 @@ function renderLinkList(container: HTMLDivElement, linkIndexes: number[], direct
         : `${fromNode[1]} - ${relation} -> ${toNode[1]}`
 
     const remove = document.createElement('button')
-    remove.textContent = 'Remove'
+    remove.className = 'remove-btn'
+    remove.appendChild(createElement(Trash2))
     remove.addEventListener('click', () => {
+      undoManager.snapshot(store.data)
       store.removeLink(linkIndex)
       editor.rebuildEdges()
       syncFormFromStore()

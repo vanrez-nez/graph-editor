@@ -10,6 +10,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "lucide": "^0.577.0",
     "pixi.js": "^8.17.0"
   },
   "devDependencies": {

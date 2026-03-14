@@ -1,0 +1,59 @@
+:root {
+  /* ── Typography ── */
+  --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
+
+  /* ── Base colors ── */
+  --color-bg:          #04070b;
+  --color-text:        #eaf0f6;
+  --color-text-bright: #eef3f9;
+  --color-text-muted:  #8ca2b8;
+  --color-text-dim:    #70859a;
+  --color-accent:      #90d1f4;
+  --color-code:        #8ad0fb;
+  --color-link-label:  #d9e2ec;
+
+  /* ── Surfaces ── */
+  --color-surface:     #091018;
+  --color-panel-bg:    rgba(7, 11, 16, 0.88);
+  --color-glass-bg:    rgba(8, 12, 17, 0.82);
+  --color-link-row-bg: rgba(11, 18, 26, 0.84);
+  --color-backdrop:    rgba(0, 0, 0, 0.45);
+
+  /* ── Sidebar ── */
+  --sidebar-bg-top:    rgba(17, 24, 32, 0.98);
+  --sidebar-bg-bottom: rgba(8, 12, 18, 0.99);
+  --sidebar-bg-solid:  #06090d;
+
+  /* ── App background gradients ── */
+  --app-glow-tl:       rgba(28, 51, 74, 0.35);
+  --app-glow-br:       rgba(16, 30, 45, 0.5);
+
+  /* ── Borders ── */
+  --border-default:    #2a3947;
+  --border-input:      #243341;
+  --border-glass:      rgba(90, 122, 151, 0.24);
+  --border-hover:      #5a7a97;
+  --border-link-row:   rgba(64, 84, 102, 0.28);
+
+  /* ── Button ── */
+  --btn-bg-top:        #17202a;
+  --btn-bg-bottom:     #0f151c;
+
+  /* ── Divider / subtle ── */
+  --color-divider:     rgba(90, 122, 151, 0.2);
+  --color-hover-bg:    rgba(90, 122, 151, 0.18);
+
+  /* ── Radii ── */
+  --radius-sm:  0;
+  --radius-md:  0;
+  --radius-lg:  0;
+  --radius-xl:  0;
+
+  /* ── Layout ── */
+  --sidebar-width:        360px;
+  --floating-panel-width: 340px;
+
+  /* ── Transitions ── */
+  --transition-fast:   0.2s ease;
+  --transition-normal: 0.25s ease;
+}

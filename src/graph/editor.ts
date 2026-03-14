@@ -131,6 +131,11 @@ interface MarqueeState {
 interface EditorCallbacks {
   onSelectionChange?: () => void
   onGraphChange?: () => void
+  onDeleteSelection?: () => void
+  onUndo?: () => void
+  onRedo?: () => void
+  onDragStart?: () => void
+  onDragMove?: () => void
 }
 
 interface ConnectorAssignment {
@@ -233,6 +238,19 @@ export class GraphEditor {
     this.buildEdges()
     this.fitToGraph()
     this.refreshHighlights()
+  }
+
+  rebuild() {
+    this.selectedNodes.clear()
+    this.clearScene()
+    this.buildNodes()
+    this.buildEdges()
+    this.refreshHighlights()
+    this.refreshVisibility()
+  }
+
+  get selectedNodeCount() {
+    return this.selectedNodes.size
   }
 
   fitToGraph() {
@@ -717,6 +735,9 @@ export class GraphEditor {
         return
       }
 
+      if (!this.dragState.moved) {
+        this.callbacks.onDragStart?.()
+      }
       this.dragState.moved = true
       this.updateCanvasCursor()
       const worldPoint = this.screenToWorld(event.global.x, event.global.y)
@@ -768,6 +789,7 @@ export class GraphEditor {
       }
 
       this.refreshVisibility()
+      this.callbacks.onDragMove?.()
       return
     }
 
@@ -865,19 +887,38 @@ export class GraphEditor {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent) => {
-    if (event.code !== 'Space') {
-      return
-    }
-
     const target = event.target
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
       return
     }
 
-    event.preventDefault()
-    if (!this.spacePressed) {
-      this.spacePressed = true
-      this.updateCanvasCursor()
+    if (event.code === 'Space') {
+      event.preventDefault()
+      if (!this.spacePressed) {
+        this.spacePressed = true
+        this.updateCanvasCursor()
+      }
+      return
+    }
+
+    if (event.code === 'Delete' || event.code === 'Backspace') {
+      if (this.store.selectedNode !== null || this.store.selectedLink !== null) {
+        event.preventDefault()
+        this.callbacks.onDeleteSelection?.()
+      }
+      return
+    }
+
+    const mod = event.metaKey || event.ctrlKey
+    if (mod && event.code === 'KeyZ' && !event.shiftKey) {
+      event.preventDefault()
+      this.callbacks.onUndo?.()
+      return
+    }
+    if (mod && ((event.code === 'KeyZ' && event.shiftKey) || event.code === 'KeyY')) {
+      event.preventDefault()
+      this.callbacks.onRedo?.()
+      return
     }
   }
 
