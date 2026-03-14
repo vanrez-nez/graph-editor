@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { ref, inject, type Ref } from 'vue'
+import { ref, watch, inject, type Ref } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
 import { useDocumentStore } from '../stores/documents'
 import { BaseButton, BaseInput } from './ui'
 import { formatTimeAgo } from '../utils'
+import { createElement, FolderOpen, Trash2 } from 'lucide'
 import type { GraphEditor } from '../graph/editor'
+
+const folderOpenHtml = createElement(FolderOpen).outerHTML
+const trashHtml = createElement(Trash2).outerHTML
 
 const ui = useUIStore()
 const graph = useGraphStore()
@@ -13,12 +17,38 @@ const docs = useDocumentStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 
 const newName = ref('')
+const selectedDocId = ref<string | null>(null)
+let suppressWatch = false
+
+// Typing in the input clears selection (user wants a new doc)
+watch(newName, () => {
+  if (suppressWatch) return
+  if (selectedDocId.value) selectedDocId.value = null
+}, { flush: 'sync' })
+
+function selectDoc(id: string, name: string) {
+  suppressWatch = true
+  if (selectedDocId.value === id) {
+    selectedDocId.value = null
+    newName.value = ''
+  } else {
+    selectedDocId.value = id
+    newName.value = name
+  }
+  suppressWatch = false
+}
 
 function close() {
   ui.closeDocumentModal()
 }
 
-function handleSaveNew() {
+function handleSave() {
+  if (selectedDocId.value) {
+    handleOverwrite(selectedDocId.value)
+    selectedDocId.value = null
+    newName.value = ''
+    return
+  }
   const name = newName.value.trim()
   if (!name) return
   const data = graph.getStore().cloneData()
@@ -47,32 +77,179 @@ function handleDelete(id: string) {
     <div class="modal-panel" @click.stop>
       <div class="modal-header">
         <h2>Documents</h2>
-        <BaseButton class="modal-close" aria-label="Close" @click="close">&#10005;</BaseButton>
+        <BaseButton icon variant="ghost" class="modal-close" aria-label="Close" @click="close">&#10005;</BaseButton>
       </div>
       <div class="modal-save-row">
         <BaseInput
           v-model="newName"
           placeholder="Document name"
-          @keydown.enter="handleSaveNew"
+          @keydown.enter="handleSave"
         />
-        <BaseButton :disabled="!newName.trim()" @click="handleSaveNew">Save</BaseButton>
+        <BaseButton
+          :disabled="!newName.trim()"
+          :variant="selectedDocId ? 'critical' : 'normal'"
+          @click="handleSave"
+        >{{ selectedDocId ? 'Overwrite' : 'Save' }}</BaseButton>
       </div>
       <div class="modal-doc-list">
         <div v-if="docs.sortedDocuments.length === 0" class="modal-empty">
           No saved documents.
         </div>
-        <div v-for="doc in docs.sortedDocuments" :key="doc.id" class="modal-doc-row">
+        <div
+          v-for="doc in docs.sortedDocuments"
+          :key="doc.id"
+          :class="['modal-doc-row', { selected: selectedDocId === doc.id }]"
+          @click="selectDoc(doc.id, doc.name)"
+        >
           <div class="modal-doc-info">
             <span class="modal-doc-name">{{ doc.name }}</span>
             <span class="modal-doc-time">{{ formatTimeAgo(doc.updatedAt) }}</span>
           </div>
           <div class="modal-doc-actions">
-            <BaseButton @click="handleOpen(doc.id)">Open</BaseButton>
-            <BaseButton @click="handleOverwrite(doc.id)">Overwrite</BaseButton>
-            <BaseButton @click="handleDelete(doc.id)">Delete</BaseButton>
+            <BaseButton icon variant="ghost" class="doc-open-btn" aria-label="Open" @click.stop="handleOpen(doc.id)">
+              <span v-html="folderOpenHtml" />
+            </BaseButton>
+            <BaseButton icon variant="ghost" class="doc-delete-btn" aria-label="Delete" @click.stop="handleDelete(doc.id)">
+              <span v-html="trashHtml" />
+            </BaseButton>
           </div>
         </div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.modal-panel {
+  width: 480px;
+  max-width: calc(100vw - 2rem);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-panel-bg);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.modal-header h2 {
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+.modal-close {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  font-size: 1.2rem;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+}
+
+.modal-save-row {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.modal-save-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-doc-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem;
+}
+
+.modal-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border-link-row);
+  border-radius: var(--radius-lg);
+  padding: 0.55rem 0.65rem;
+  margin-bottom: 0.35rem;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.modal-doc-row:hover {
+  border-color: var(--border-hover);
+  background: var(--color-hover-bg);
+}
+
+.modal-doc-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.modal-doc-name {
+  color: var(--color-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modal-doc-time {
+  color: var(--color-text-dim);
+  font-size: var(--font-size-label);
+}
+
+.modal-doc-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.modal-doc-row.selected {
+  border-color: var(--color-accent);
+}
+
+.doc-open-btn :deep(svg),
+.doc-delete-btn :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+
+.doc-open-btn:hover {
+  color: var(--color-accent);
+}
+
+.doc-delete-btn:hover {
+  color: var(--btn-critical-color);
+}
+
+.modal-empty {
+  color: var(--color-text-dim);
+  font-size: 0.9rem;
+  padding: 1rem;
+  text-align: center;
+}
+</style>

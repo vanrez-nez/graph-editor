@@ -1,12 +1,19 @@
 import { defineStore } from 'pinia'
 import { shallowRef, triggerRef } from 'vue'
-import { GraphStore, normalizeGraphData, type GraphData, type NodePatch } from '../graph/model'
+import { GraphStore, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import { createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
 import { debounce } from '../utils'
 
 const MAX_UNDO = 50
 const STORAGE_KEY = 'idle-game:graph'
+const PASTE_OFFSET = 40
+
+interface ClipboardData {
+  nodes: GraphNodeTuple[]
+  links: GraphLinkTuple[]
+  relationTypes: GraphRelationTuple[]
+}
 
 function loadFromStorage(): GraphData | null {
   try {
@@ -142,6 +149,27 @@ export const useGraphStore = defineStore('graph', () => {
     return graphStoreInstance.value.ensureRelationType(label)
   }
 
+  function renameRelationType(index: number, label: string, editor: GraphEditor) {
+    snapshot()
+    graphStoreInstance.value.renameRelationType(index, label)
+    editor.rebuildEdges()
+    notify()
+  }
+
+  function setRelationColor(index: number, color: string, editor: GraphEditor) {
+    snapshot()
+    graphStoreInstance.value.setRelationColor(index, color)
+    editor.rebuildEdges()
+    notify()
+  }
+
+  function removeRelationType(index: number, editor: GraphEditor) {
+    snapshot()
+    graphStoreInstance.value.removeRelationType(index)
+    editor.rebuildEdges()
+    notify()
+  }
+
   function updateRelation(linkIndex: number, value: string, editor: GraphEditor) {
     snapshotField('relation')
     const relIndex = graphStoreInstance.value.ensureRelationType(value)
@@ -198,6 +226,77 @@ export const useGraphStore = defineStore('graph', () => {
     loadData(data, editor)
   }
 
+  let clipboard: ClipboardData | null = null
+
+  function copySelection(selectedNodeIndexes: Set<number>) {
+    if (selectedNodeIndexes.size === 0) return
+    const s = graphStoreInstance.value
+    const indexList = [...selectedNodeIndexes]
+    const indexSet = new Set(indexList)
+
+    const nodes: GraphNodeTuple[] = indexList.map(i => {
+      const [id, title, desc, [x, y]] = s.nodes[i]
+      return [id, title, desc, [x, y]]
+    })
+
+    // Collect relation types used by internal links
+    const relIndexSet = new Set<number>()
+    const links: GraphLinkTuple[] = []
+    for (const [from, rel, to] of s.links) {
+      if (indexSet.has(from) && indexSet.has(to)) {
+        relIndexSet.add(rel)
+        links.push([indexList.indexOf(from), rel, indexList.indexOf(to)])
+      }
+    }
+
+    // Remap relation indexes to a compact array
+    const relMap = new Map<number, number>()
+    const relationTypes: GraphRelationTuple[] = []
+    for (const ri of relIndexSet) {
+      relMap.set(ri, relationTypes.length)
+      relationTypes.push([...s.relationTypes[ri]] as GraphRelationTuple)
+    }
+    for (const link of links) {
+      link[1] = relMap.get(link[1])!
+    }
+
+    clipboard = { nodes, links, relationTypes }
+  }
+
+  function pasteClipboard(editor: GraphEditor) {
+    if (!clipboard) return
+    snapshot()
+    const s = graphStoreInstance.value
+    const baseIndex = s.nodes.length
+
+    // Map clipboard relation types to store relation types
+    const relMap: number[] = clipboard.relationTypes.map(([label]) =>
+      s.ensureRelationType(label),
+    )
+
+    // Add nodes with offset and unique ids
+    for (const [id, title, desc, [x, y]] of clipboard.nodes) {
+      let newId = id
+      let suffix = 1
+      while (s.hasNodeId(newId)) {
+        newId = `${id}_${suffix++}`
+      }
+      s.nodes.push([newId, title, desc, [x + PASTE_OFFSET, y + PASTE_OFFSET]])
+    }
+
+    // Add links
+    for (const [from, rel, to] of clipboard.links) {
+      s.addLink(baseIndex + from, relMap[rel], baseIndex + to)
+    }
+
+    editor.rebuild()
+    notify()
+  }
+
+  function hasClipboard() {
+    return clipboard !== null
+  }
+
   function deleteSelection(editor: GraphEditor) {
     const s = graphStoreInstance.value
     if (s.selectedLink !== null) {
@@ -225,6 +324,9 @@ export const useGraphStore = defineStore('graph', () => {
     clearSelection,
     setSnap,
     ensureRelationType,
+    renameRelationType,
+    setRelationColor,
+    removeRelationType,
     updateRelation,
     setName,
     setDescription,
@@ -232,6 +334,9 @@ export const useGraphStore = defineStore('graph', () => {
     loadSample,
     saveToFile,
     loadFromFile,
+    copySelection,
+    pasteClipboard,
+    hasClipboard,
     deleteSelection,
     notify,
   }

@@ -1,22 +1,21 @@
 <script setup lang="ts">
-import { computed, inject, type Ref } from 'vue'
+import { computed, inject, ref, type Ref } from 'vue'
 import { useGraphStore } from '../stores/graph'
-import { BaseInput, BaseTextarea } from './ui'
+import { BaseInput, BaseTextarea, BaseTabs } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkRow from './LinkRow.vue'
 
 const graph = useGraphStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 
-const store = computed(() => graph.graphStoreInstance)
-const nodeIndex = computed(() => store.value.selectedNode!)
-const node = computed(() => store.value.nodes[nodeIndex.value])
+const nodeIndex = computed(() => graph.graphStoreInstance.selectedNode!)
+const node = computed(() => graph.graphStoreInstance.nodes[nodeIndex.value])
 
 const nodeId = computed({
   get: () => node.value?.[0] ?? '',
   set: (val: string) => {
     const trimmed = val.trim()
-    if (!trimmed || store.value.hasNodeId(trimmed, nodeIndex.value)) return
+    if (!trimmed || graph.graphStoreInstance.hasNodeId(trimmed, nodeIndex.value)) return
     graph.snapshotField('node-id')
     graph.updateNode(nodeIndex.value, { id: trimmed }, editor.value ?? undefined)
   },
@@ -40,11 +39,17 @@ const nodeDescription = computed({
 
 const nodeIdInvalid = computed(() => {
   const val = node.value?.[0]?.trim()
-  return !val || store.value.hasNodeId(val, nodeIndex.value)
+  return !val || graph.graphStoreInstance.hasNodeId(val, nodeIndex.value)
 })
 
-const outgoing = computed(() => store.value.outgoing[nodeIndex.value] ?? [])
-const incoming = computed(() => store.value.incoming[nodeIndex.value] ?? [])
+const outgoing = computed(() => graph.graphStoreInstance.outgoing[nodeIndex.value] ?? [])
+const incoming = computed(() => graph.graphStoreInstance.incoming[nodeIndex.value] ?? [])
+
+const connectionTabs = ['Outgoing', 'Incoming']
+const activeConnectionTab = ref('Outgoing')
+const activeLinks = computed(() =>
+  activeConnectionTab.value === 'Outgoing' ? outgoing.value : incoming.value
+)
 </script>
 
 <template>
@@ -63,20 +68,41 @@ const incoming = computed(() => store.value.incoming[nodeIndex.value] ?? [])
       <BaseTextarea id="node-description" rows="6" v-model="nodeDescription" />
     </div>
     <div class="menu-divider"></div>
-    <h2>Connections</h2>
+    <BaseTabs v-model="activeConnectionTab" :tabs="connectionTabs" />
     <div class="list-section">
-      <h3>Outgoing</h3>
       <div class="link-list">
-        <p v-if="!outgoing.length" class="empty-state">No connections.</p>
-        <LinkRow v-for="li in outgoing" :key="li" :linkIndex="li" direction="outgoing" />
-      </div>
-    </div>
-    <div class="list-section">
-      <h3>Incoming</h3>
-      <div class="link-list">
-        <p v-if="!incoming.length" class="empty-state">No connections.</p>
-        <LinkRow v-for="li in incoming" :key="li" :linkIndex="li" direction="incoming" />
+        <p v-if="!activeLinks.length" class="empty-state">No connections.</p>
+        <LinkRow v-for="li in activeLinks" :key="li" :linkIndex="li" :direction="activeConnectionTab.toLowerCase()" />
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+@import '../styles/panel.css';
+
+.panel h2 {
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+.list-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.link-list {
+  display: grid;
+  grid-template-columns: auto 14px auto 14px 1fr auto;
+  row-gap: 0.55rem;
+}
+
+.empty-state {
+  grid-column: 1 / -1;
+  color: var(--color-text-dim);
+  font-size: 0.9rem;
+}
+</style>

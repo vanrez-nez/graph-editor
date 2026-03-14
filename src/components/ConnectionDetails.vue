@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, ref, type Ref } from 'vue'
-import { createElement, Trash2, ArrowLeft } from 'lucide'
+import { computed, ref, watch, inject, type Ref } from 'vue'
+import { createElement, Trash2, ArrowLeft, Settings2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
 import { BaseButton, BaseInput } from './ui'
@@ -19,20 +19,16 @@ const toNode = computed(() => store.value.nodes[link.value[2]])
 const relationLabel = computed(() => store.value.getRelationLabel(link.value[1]))
 const relationColor = computed(() => store.value.getRelationColor(link.value[1]))
 
-const relationInput = ref(relationLabel.value)
-const relationInvalid = ref(false)
-
 const relationOptions = computed(() => store.value.relationTypes.map(([label]) => label))
 const showBack = computed(() => ui.connectionSourceNode !== null)
 
+const relationInput = ref(relationLabel.value)
+watch(relationLabel, (v) => { relationInput.value = v })
+
 function onRelationInput() {
-  const value = relationInput.value.trim()
-  if (!value) {
-    relationInvalid.value = true
-    return
-  }
-  relationInvalid.value = false
-  if (editor.value) graph.updateRelation(linkIndex.value, value, editor.value)
+  const val = (relationInput.value as string).trim()
+  if (!val) return
+  if (editor.value) graph.updateRelation(linkIndex.value, val, editor.value)
 }
 
 function backToNode() {
@@ -50,12 +46,13 @@ function removeLink() {
 
 const trashHtml = createElement(Trash2).outerHTML
 const arrowHtml = createElement(ArrowLeft).outerHTML
+const settingsHtml = createElement(Settings2).outerHTML
 </script>
 
 <template>
   <section class="panel">
     <div class="panel-header">
-      <BaseButton v-if="showBack" class="back-btn" @click="backToNode"><span v-html="arrowHtml" /></BaseButton>
+      <BaseButton v-if="showBack" icon variant="ghost" class="back-btn" @click="backToNode"><span v-html="arrowHtml" /></BaseButton>
       <h2>Connection</h2>
     </div>
     <div class="connection-chain-display">
@@ -71,13 +68,103 @@ const arrowHtml = createElement(ArrowLeft).outerHTML
     <div class="field">
       <label for="selection-relation">Relation</label>
       <div class="inline-row">
-        <BaseInput id="selection-relation" list="relation-options" autocomplete="off"
-          v-model="relationInput" :invalid="relationInvalid" @input="onRelationInput" />
+        <BaseInput
+          id="selection-relation"
+          v-model="relationInput"
+          list="relation-options"
+          autocomplete="off"
+          placeholder="Relation type"
+          @change="onRelationInput"
+        />
         <datalist id="relation-options">
           <option v-for="opt in relationOptions" :key="opt" :value="opt" />
         </datalist>
-        <BaseButton class="remove-btn" @click="removeLink"><span v-html="trashHtml" /></BaseButton>
+        <BaseButton icon variant="ghost" class="edit-relations-btn" title="Edit relation types" @click="ui.openRelationTypesModal()"><span v-html="settingsHtml" /></BaseButton>
+        <BaseButton icon variant="ghost" class="remove-btn" @click="removeLink"><span v-html="trashHtml" /></BaseButton>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+@import '../styles/panel.css';
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.back-btn {
+  padding: 0.25rem;
+}
+
+.back-btn:hover {
+  color: var(--color-accent);
+}
+
+.back-btn :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.inline-row {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.inline-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.edit-relations-btn {
+  padding: 0.25rem;
+  color: var(--color-text-dim);
+}
+
+.edit-relations-btn:hover {
+  color: var(--color-accent);
+}
+
+.edit-relations-btn :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+
+.remove-btn {
+  padding: 0.25rem;
+  color: var(--color-text-dim);
+}
+
+.remove-btn:hover {
+  color: #e05a5a;
+}
+
+.remove-btn :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+
+.connection-chain-display {
+  display: grid;
+  grid-template-columns: auto 14px auto 14px 1fr;
+}
+
+.connection-chain-display .link-row {
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+}
+
+.link-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  border: 1px solid var(--border-link-row);
+  border-radius: var(--radius-lg);
+  padding: 0.5rem 0.55rem;
+  background: var(--color-link-row-bg);
+}
+</style>

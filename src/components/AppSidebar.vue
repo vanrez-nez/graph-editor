@@ -1,24 +1,20 @@
 <script setup lang="ts">
-import { computed, inject, type Ref } from 'vue'
+import { inject, type Ref } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
-import { BaseButton, BaseInput } from './ui'
+import { BaseButton, MenuItem } from './ui'
+import { createElement, Upload, Download, Files, X } from 'lucide'
 import type { GraphEditor } from '../graph/editor'
+
+const uploadHtml = createElement(Upload).outerHTML
+const downloadHtml = createElement(Download).outerHTML
+const filesHtml = createElement(Files).outerHTML
+const xHtml = createElement(X).outerHTML
 
 const ui = useUIStore()
 const graph = useGraphStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 const fileInput = inject<Ref<HTMLInputElement | null>>('fileInput')!
-
-const snapEnabled = computed({
-  get: () => graph.getStore().snapEnabled,
-  set: (val: boolean) => graph.setSnap(val, graph.getStore().snapSize),
-})
-
-const snapSize = computed({
-  get: () => graph.getStore().snapSize,
-  set: (val: number) => graph.setSnap(graph.getStore().snapEnabled, val),
-})
 
 function handleLoad() {
   ui.closeSidebar()
@@ -30,35 +26,103 @@ function handleSave() {
   graph.saveToFile()
 }
 
-function handleSample() {
-  ui.closeSidebar()
-  if (editor.value) graph.loadSample(editor.value)
-}
-
 function handleDocuments() {
   ui.closeSidebar()
   ui.openDocumentModal()
 }
+
+declare const __APP_VERSION__: string
+const appVersion = __APP_VERSION__
 </script>
 
 <template>
   <aside class="sidebar" :class="{ open: ui.sidebarOpen }">
-    <BaseButton class="sidebar-close" aria-label="Close sidebar" @click="ui.closeSidebar()">&#8249;</BaseButton>
-    <div class="panel">
-      <div class="sidebar-actions">
-        <BaseButton @click="handleLoad">Load JSON</BaseButton>
-        <BaseButton @click="handleSave">Save JSON</BaseButton>
-        <BaseButton @click="handleDocuments">Documents</BaseButton>
-        <BaseButton @click="handleSample">Sample Graph</BaseButton>
-      </div>
-      <div class="menu-divider"></div>
-      <label class="menu-snap-row">
-        <BaseInput type="checkbox" v-model="snapEnabled" /> Snap to grid
-      </label>
-      <div class="menu-snap-size">
-        <label>Grid size</label>
-        <BaseInput type="number" min="1" step="1" v-model.number="snapSize" />
-      </div>
+    <div class="sidebar-header">
+      <h2>idle-game</h2>
+      <BaseButton icon variant="ghost" class="sidebar-close" aria-label="Close sidebar" @click="ui.closeSidebar()">
+        <span v-html="xHtml" />
+      </BaseButton>
     </div>
+    <div class="sidebar-actions">
+      <MenuItem :icon-html="filesHtml" @click="handleDocuments">Documents…</MenuItem>
+      <MenuItem :icon-html="uploadHtml" @click="handleLoad">Load JSON…</MenuItem>
+      <MenuItem :icon-html="downloadHtml" @click="handleSave">Save JSON…</MenuItem>
+    </div>
+    <div class="sidebar-footer">v{{ appVersion }}</div>
   </aside>
 </template>
+
+<style scoped>
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-width);
+  z-index: 10;
+  overflow: auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(180deg, var(--sidebar-bg-top), var(--sidebar-bg-bottom)),
+    var(--sidebar-bg-solid);
+  border-right: 1px solid var(--border-glass);
+  transform: translateX(-100%);
+  transition: transform var(--transition-normal);
+}
+
+.sidebar.open {
+  transform: translateX(0);
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
+  border-bottom: 1px solid var(--color-divider);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.sidebar-header h2 {
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+.sidebar-close {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-close :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.sidebar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: var(--space-sm);
+  background: rgba(0, 0, 0, 0.15);
+  flex: 1;
+}
+
+.sidebar-footer {
+  padding: var(--space-sm) var(--space-lg);
+  font-size: var(--font-size-label);
+  color: var(--color-text-dim);
+  border-top: 1px solid var(--color-divider);
+}
+
+@media (max-width: 480px) {
+  .sidebar {
+    width: 100%;
+  }
+}
+</style>

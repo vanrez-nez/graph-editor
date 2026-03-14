@@ -1,0 +1,33 @@
+.panel {
+  border: 1px solid var(--border-glass);
+  background: var(--color-panel-bg);
+  border-radius: var(--radius-xl);
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.panel h2 {
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.field label {
+  font-size: var(--font-size-label);
+  color: var(--color-text-muted);
+}
+
+.menu-divider {
+  height: 1px;
+  background: var(--color-divider);
+  margin: 0.3rem 0.5rem;
+}

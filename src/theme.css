@@ -40,6 +40,12 @@
   /* ── Button ── */
   --btn-bg-top:        #17202a;
   --btn-bg-bottom:     #0f151c;
+  --btn-critical-color:    #e05a5a;
+  --btn-critical-hover-bg: rgba(224, 90, 90, 0.10);
+  --btn-warning-color:     #f0c040;
+  --btn-warning-hover-bg:  rgba(240, 192, 64, 0.10);
+  --btn-success-color:     #5ec06d;
+  --btn-success-hover-bg:  rgba(94, 192, 109, 0.10);
 
   /* ── Divider / subtle ── */
   --color-divider:     rgba(90, 122, 151, 0.2);
@@ -50,6 +56,12 @@
   --radius-md:  0;
   --radius-lg:  0;
   --radius-xl:  0;
+
+  /* ── Spacing ── */
+  --space-xs:  0.25rem;   /* tight: icon button padding, widget button gaps */
+  --space-sm:  0.5rem;    /* small: field gaps, menu gaps, widget padding */
+  --space-md:  0.75rem;   /* medium: sidebar/panel section padding */
+  --space-lg:  1rem;      /* large: panel padding, widget offset from edges */
 
   /* ── Layout ── */
   --sidebar-width:        360px;

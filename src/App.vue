@@ -4,21 +4,23 @@ import { useUIStore } from './stores/ui'
 import { useGraphStore } from './stores/graph'
 import { useEditorBridge } from './composables/useEditorBridge'
 import AppMenu from './components/AppMenu.vue'
+import ViewWidget from './components/ViewWidget.vue'
+import EditWidget from './components/EditWidget.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import ContainerPanel from './components/ContainerPanel.vue'
 import StatusBar from './components/StatusBar.vue'
 import DocumentModal from './components/DocumentModal.vue'
+import RelationTypesModal from './components/RelationTypesModal.vue'
 
 const ui = useUIStore()
 const graph = useGraphStore()
 
 const canvasHost = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
-const { editor, selectedNodeCount, init, resizeApp } = useEditorBridge(canvasHost)
+const { editor, init, resizeApp } = useEditorBridge(canvasHost)
 
 provide('editor', editor)
 provide('resizeApp', resizeApp)
-provide('selectedNodeCount', selectedNodeCount)
 provide('fileInput', fileInput)
 
 onMounted(init)
@@ -41,6 +43,8 @@ async function onFileChange() {
   <div class="app-shell">
     <section class="canvas-shell">
       <AppMenu />
+      <EditWidget />
+      <ViewWidget />
       <div class="canvas-host" ref="canvasHost"></div>
       <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFileChange" />
     </section>
@@ -49,5 +53,37 @@ async function onFileChange() {
     <AppSidebar />
     <StatusBar />
     <DocumentModal />
+    <RelationTypesModal />
   </div>
 </template>
+
+<style scoped>
+.app-shell {
+  display: contents;
+}
+
+.canvas-shell {
+  position: relative;
+  min-width: 0;
+}
+
+.canvas-host {
+  width: 100%;
+  height: 100%;
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: var(--color-backdrop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-normal);
+}
+
+.sidebar-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+</style>

@@ -217,6 +217,32 @@ export class GraphStore {
     }
   }
 
+  isRelationInUse(index: number): boolean {
+    return this.links.some(([, rel]) => rel === index)
+  }
+
+  renameRelationType(index: number, newLabel: string) {
+    const normalized = newLabel.trim()
+    if (!normalized) throw new Error('Relation label cannot be empty.')
+    const duplicate = this.relationTypes.findIndex(([l], i) => i !== index && l === normalized)
+    if (duplicate >= 0) throw new Error(`Relation type "${normalized}" already exists.`)
+    this.relationTypes[index][0] = normalized
+  }
+
+  setRelationColor(index: number, color: string) {
+    this.relationTypes[index][1] = color
+  }
+
+  removeRelationType(index: number) {
+    if (this.isRelationInUse(index)) {
+      throw new Error('Cannot remove a relation type that is in use.')
+    }
+    this.relationTypes.splice(index, 1)
+    for (const link of this.links) {
+      if (link[1] > index) link[1]--
+    }
+  }
+
   ensureRelationType(label: string) {
     const normalized = label.trim()
     if (!normalized) {

@@ -62,7 +62,7 @@ function onRemove(e: Event) {
       toLabel="this" :toClass="'link-box--self'"
       :relSlotted="true" :toSlotted="true"
     />
-    <BaseButton class="remove-btn" @click="onRemove"><span v-html="createTrashIcon()" /></BaseButton>
+    <BaseButton icon variant="ghost" class="remove-btn" @click="onRemove"><span v-html="createTrashIcon()" /></BaseButton>
   </div>
 </template>
 
@@ -72,3 +72,36 @@ function createTrashIcon() {
   return el.outerHTML
 }
 </script>
+
+<style scoped>
+.link-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  border: 1px solid var(--border-link-row);
+  border-radius: var(--radius-lg);
+  padding: 0.5rem 0.55rem;
+  background: var(--color-link-row-bg);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.link-row:hover {
+  border-color: var(--border-hover);
+  background: var(--color-hover-bg);
+}
+
+.remove-btn {
+  padding: 0.25rem;
+  color: var(--color-text-dim);
+}
+
+.remove-btn:hover {
+  color: #e05a5a;
+}
+
+.remove-btn :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+</style>

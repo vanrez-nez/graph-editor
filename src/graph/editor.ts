@@ -22,6 +22,8 @@ import {
 
 const WORLD_PADDING = 160
 const EDGE_THICKNESS = 4
+const EDGE_MIN_SCREEN_PX = 2
+const EDGE_MAX_SCREEN_PX = 6
 const BACKGROUND_GRID = 40
 const MIN_ZOOM = 0.2
 const MAX_ZOOM = 2.5
@@ -37,6 +39,14 @@ const FAST_ROUTE_EDGE_THRESHOLD = 700
 const EDGE_ROUTE_BUDGET_MS = 4
 const EDGE_ROUTE_MAX_PER_FRAME = 8
 const VIEW_ANIMATION_MS = 220
+const DASH_LENGTH = 14
+const DASH_GAP = 10
+const DASH_CYCLE = DASH_LENGTH + DASH_GAP
+const DASH_SPEED = 0.06
+const ALPHA_LERP_SPEED = 0.18
+const ALPHA_EPSILON = 0.005
+const DIM_NODE_ALPHA = 0.35
+const DIM_EDGE_ALPHA = 0.25
 
 const TITLE_STYLE = new TextStyle({
   fontFamily: 'Menlo, Monaco, Consolas, monospace',
@@ -135,6 +145,8 @@ interface EditorCallbacks {
   onDeleteSelection?: () => void
   onUndo?: () => void
   onRedo?: () => void
+  onCopy?: () => void
+  onPaste?: () => void
   onDragStart?: () => void
   onDragMove?: () => void
 }
@@ -201,6 +213,9 @@ export class GraphEditor {
   private detailMode = 2
   private overlapState: OverlapState = createInitialOverlapState()
   private overlapDirty = false
+  private dashOffset = 0
+  private readonly nodeAlphaTargets = new Map<number, number>()
+  private readonly edgeAlphaTargets = new Map<number, number>()
 
   constructor(app: Application, store: GraphStore, callbacks: EditorCallbacks = {}) {
     this.app = app
@@ -224,6 +239,8 @@ export class GraphEditor {
     this.app.ticker.add(this.processEdgeWork)
     this.app.ticker.add(this.processOverlapWork)
     this.app.ticker.add(this.processViewAnimation)
+    this.app.ticker.add(this.processDashAnimation)
+    this.app.ticker.add(this.processAlphaAnimation)
     this.updateCanvasCursor()
     window.addEventListener('resize', this.handleResize)
     window.addEventListener('keydown', this.handleKeyDown)
@@ -237,7 +254,8 @@ export class GraphEditor {
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
-    this.fitToGraph()
+    const fit = this.getFitView()
+    this.setView(fit.viewX, fit.viewY, fit.zoom)
     this.refreshHighlights()
   }
 
@@ -255,16 +273,15 @@ export class GraphEditor {
   }
 
   fitToGraph() {
-    const target = this.getFitView()
-    this.setView(target.viewX, target.viewY, target.zoom)
+    this.animateToView(this.getFitView())
   }
 
   zoomIn() {
-    this.zoomAt(this.app.screen.width / 2, this.app.screen.height / 2, this.zoom * 1.15)
+    this.animateZoomAt(this.app.screen.width / 2, this.app.screen.height / 2, this.zoom * 1.15)
   }
 
   zoomOut() {
-    this.zoomAt(this.app.screen.width / 2, this.app.screen.height / 2, this.zoom / 1.15)
+    this.animateZoomAt(this.app.screen.width / 2, this.app.screen.height / 2, this.zoom / 1.15)
   }
 
   refreshNode(index: number) {
@@ -307,11 +324,35 @@ export class GraphEditor {
   }
 
   refreshHighlights() {
+    const selectedNodes = this.getSelectedNodeSet()
+    const selectedLink = this.store.selectedLink
+    const hoveredLink = this.hoveredLink
+    const hasContext = selectedNodes.size > 0 || selectedLink !== null || hoveredLink !== null
+    const connectedNodes = selectedNodes.size
+      ? this.getConnectedNodesForSelection(selectedNodes)
+      : selectedLink !== null
+        ? getLinkNodeSet(this.store.links[selectedLink])
+        : new Set<number>()
+    const connectedLinks = selectedNodes.size
+      ? this.getConnectedLinksForSelection(selectedNodes)
+      : new Set<number>()
+
     for (const index of this.nodeViews.keys()) {
       this.redrawNodeFrame(index)
+      const isSelected = selectedNodes.has(index)
+      const isConnected = connectedNodes.has(index)
+      const isHovered = this.hoveredNode === index
+      const target = !hasContext || isSelected || isConnected || isHovered ? 1 : DIM_NODE_ALPHA
+      this.nodeAlphaTargets.set(index, target)
     }
     for (const index of this.edgeViews.keys()) {
       this.redrawEdge(index)
+      const isHighlighted = selectedLink !== null
+        ? selectedLink === index
+        : connectedLinks.has(index)
+      const isHovered = hoveredLink === index
+      const target = !hasContext || isHighlighted || isHovered ? 1 : DIM_EDGE_ALPHA
+      this.edgeAlphaTargets.set(index, target)
     }
   }
 
@@ -319,6 +360,8 @@ export class GraphEditor {
     this.app.ticker.remove(this.processEdgeWork)
     this.app.ticker.remove(this.processOverlapWork)
     this.app.ticker.remove(this.processViewAnimation)
+    this.app.ticker.remove(this.processDashAnimation)
+    this.app.ticker.remove(this.processAlphaAnimation)
     this.app.canvas.removeEventListener('wheel', this.handleWheel)
     window.removeEventListener('resize', this.handleResize)
     window.removeEventListener('keydown', this.handleKeyDown)
@@ -334,6 +377,8 @@ export class GraphEditor {
     }
     this.nodeViews.clear()
     this.edgeViews.clear()
+    this.nodeAlphaTargets.clear()
+    this.edgeAlphaTargets.clear()
     this.connectorAssignments.clear()
     this.queuedEdges.length = 0
     this.queuedEdgeSet.clear()
@@ -596,19 +641,12 @@ export class GraphEditor {
     const relationColor = this.store.getRelationColor(relIndex)
     const isHighlighted = selectedLink !== null ? selectedLink === index : connectedLinks.has(index)
     const isHovered = hoveredLink === index
-    const color = selectedLink !== null
-      ? isHighlighted ? relationColor : '#516378'
-      : hoveredLink !== null
-        ? isHovered ? relationColor : '#516378'
-      : relationColor
-    const alpha = selectedLink !== null
-      ? isHighlighted ? 1 : 0.14
-      : hoveredLink !== null
-        ? isHovered ? 1 : 0.18
-      : selectedNodes.size
-        ? isHighlighted ? 0.98 : 0.16
-        : isHovered ? 0.98 : 0.68
-    const thickness = isHighlighted || isHovered ? EDGE_THICKNESS + 2 : EDGE_THICKNESS
+    const hasContext = selectedLink !== null || hoveredLink !== null || selectedNodes.size > 0
+    const isActive = isHighlighted || isHovered
+    const color = hasContext && !isActive ? '#516378' : relationColor
+    const alpha = isActive ? 1 : 0.68
+    const baseThickness = isHighlighted || isHovered ? EDGE_THICKNESS + 2 : EDGE_THICKNESS
+    const thickness = clamp(baseThickness, EDGE_MIN_SCREEN_PX / this.zoom, EDGE_MAX_SCREEN_PX / this.zoom)
 
     let minX = Infinity
     let minY = Infinity
@@ -619,12 +657,20 @@ export class GraphEditor {
       child.destroy()
     }
     view.graphics.clear()
+    let cumulativeDistance = 0
     for (const [x1, y1, x2, y2] of segments) {
       minX = Math.min(minX, x1, x2)
       minY = Math.min(minY, y1, y2)
       maxX = Math.max(maxX, x1, x2)
       maxY = Math.max(maxY, y1, y2)
-      drawAxisAlignedSegment(view.graphics, x1, y1, x2, y2, thickness, color, alpha)
+      if (isHighlighted || isHovered) {
+        cumulativeDistance = drawDashedAxisAlignedSegment(
+          view.graphics, x1, y1, x2, y2,
+          thickness, color, alpha, cumulativeDistance, this.dashOffset,
+        )
+      } else {
+        drawAxisAlignedSegment(view.graphics, x1, y1, x2, y2, thickness, color, alpha)
+      }
     }
 
     view.bounds = new Rectangle(
@@ -923,6 +969,16 @@ export class GraphEditor {
       this.callbacks.onRedo?.()
       return
     }
+    if (mod && event.code === 'KeyC') {
+      event.preventDefault()
+      this.callbacks.onCopy?.()
+      return
+    }
+    if (mod && event.code === 'KeyV') {
+      event.preventDefault()
+      this.callbacks.onPaste?.()
+      return
+    }
   }
 
   private readonly handleKeyUp = (event: KeyboardEvent) => {
@@ -944,6 +1000,16 @@ export class GraphEditor {
     this.viewX = screenX - worldBefore.x * clampedZoom
     this.viewY = screenY - worldBefore.y * clampedZoom
     this.applyView()
+  }
+
+  private animateZoomAt(screenX: number, screenY: number, nextZoom: number) {
+    const clampedZoom = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM)
+    const worldBefore = this.screenToWorld(screenX, screenY)
+    this.animateToView({
+      viewX: screenX - worldBefore.x * clampedZoom,
+      viewY: screenY - worldBefore.y * clampedZoom,
+      zoom: clampedZoom,
+    })
   }
 
   private setView(viewX: number, viewY: number, zoom: number) {
@@ -1307,6 +1373,47 @@ export class GraphEditor {
     }
   }
 
+  private readonly processDashAnimation = () => {
+    const deltaMS = this.app.ticker.deltaMS
+    this.dashOffset = (this.dashOffset + DASH_SPEED * deltaMS) % DASH_CYCLE
+
+    const selectedNodes = this.getSelectedNodeSet()
+    const selectedLink = this.store.selectedLink
+    const hoveredLink = this.hoveredLink
+    const connectedLinks = selectedNodes.size ? this.getConnectedLinksForSelection(selectedNodes) : null
+
+    for (const [index] of this.edgeViews) {
+      const isHighlighted = selectedLink !== null ? selectedLink === index : (connectedLinks?.has(index) ?? false)
+      const isHovered = hoveredLink === index
+      if (isHighlighted || isHovered) {
+        this.redrawEdge(index)
+      }
+    }
+  }
+
+  private readonly processAlphaAnimation = () => {
+    for (const [index, target] of this.nodeAlphaTargets) {
+      const view = this.nodeViews.get(index)
+      if (!view) continue
+      const current = view.container.alpha
+      if (Math.abs(current - target) < ALPHA_EPSILON) {
+        view.container.alpha = target
+      } else {
+        view.container.alpha = current + (target - current) * ALPHA_LERP_SPEED
+      }
+    }
+    for (const [index, target] of this.edgeAlphaTargets) {
+      const view = this.edgeViews.get(index)
+      if (!view) continue
+      const current = view.graphics.alpha
+      if (Math.abs(current - target) < ALPHA_EPSILON) {
+        view.graphics.alpha = target
+      } else {
+        view.graphics.alpha = current + (target - current) * ALPHA_LERP_SPEED
+      }
+    }
+  }
+
   getOverlapDebugInfo() {
     return {
       registry: this.overlapState.registry,
@@ -1636,7 +1743,7 @@ export class GraphEditor {
     this.callbacks.onSelectionChange?.()
   }
 
-  private getSelectedNodeSet() {
+  getSelectedNodeSet() {
     if (this.selectedNodes.size) {
       return new Set(this.selectedNodes)
     }
@@ -2080,6 +2187,60 @@ function drawAxisAlignedSegment(
   const width = Math.max(1, Math.abs(x2 - x1))
   graphics.rect(x - thickness / 2, y1 - thickness / 2, width + thickness, thickness)
     .fill({ color, alpha })
+}
+
+function drawDashedAxisAlignedSegment(
+  graphics: Graphics,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  thickness: number,
+  color: number | string,
+  alpha: number,
+  cumulativeDistance: number,
+  dashOffset: number,
+): number {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const segLength = Math.abs(dx) + Math.abs(dy)
+  if (segLength < 1) return cumulativeDistance
+
+  const isVertical = x1 === x2
+  const dir = isVertical ? (dy > 0 ? 1 : -1) : (dx > 0 ? 1 : -1)
+
+  let travelled = 0
+  const startPhase = ((cumulativeDistance - dashOffset) % DASH_CYCLE + DASH_CYCLE) % DASH_CYCLE
+
+  let phase = startPhase
+  while (travelled < segLength) {
+    const inDash = phase < DASH_LENGTH
+    const phaseRemaining = inDash ? DASH_LENGTH - phase : DASH_GAP - (phase - DASH_LENGTH)
+    const step = Math.min(phaseRemaining, segLength - travelled)
+
+    if (inDash) {
+      const t0 = travelled
+      const t1 = travelled + step
+      if (isVertical) {
+        const ry = y1 + dir * t0
+        const rh = dir * step
+        const top = Math.min(ry, ry + rh)
+        graphics.rect(x1 - thickness / 2, top, thickness, Math.abs(rh))
+          .fill({ color, alpha })
+      } else {
+        const rx = x1 + dir * t0
+        const rw = dir * step
+        const left = Math.min(rx, rx + rw)
+        graphics.rect(left, y1 - thickness / 2, Math.abs(rw), thickness)
+          .fill({ color, alpha })
+      }
+    }
+
+    travelled += step
+    phase = (phase + step) % DASH_CYCLE
+  }
+
+  return cumulativeDistance + segLength
 }
 
 function intersectsRect(a: Rectangle, b: Rectangle) {
