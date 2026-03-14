@@ -1,6 +1,6 @@
-export const NODE_WIDTH = 220
-export const NODE_HEIGHT = 116
-export const NODE_MAX_HEIGHT = 220
+export const NODE_WIDTH = 440
+export const NODE_HEIGHT = 120
+export const NODE_MAX_HEIGHT = 200
 
 export type GraphNodeTuple = [id: string, title: string, description: string, pos: [x: number, y: number]]
 export type GraphLinkTuple = [from: number, rel: number, to: number]

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { shallowRef, triggerRef } from 'vue'
+import { ref, shallowRef, triggerRef } from 'vue'
 import { GraphStore, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import { createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
@@ -29,6 +29,8 @@ export const useGraphStore = defineStore('graph', () => {
   const saved = loadFromStorage()
   const graphStoreInstance = shallowRef(new GraphStore(saved ?? createSampleGraph()))
 
+  const dirty = ref(false)
+
   const undoStack: GraphData[] = []
   const redoStack: GraphData[] = []
   let lastSnapshotField: string | null = null
@@ -43,6 +45,7 @@ export const useGraphStore = defineStore('graph', () => {
 
   function notify() {
     triggerRef(graphStoreInstance)
+    dirty.value = true
     persist()
   }
 
@@ -196,6 +199,7 @@ export const useGraphStore = defineStore('graph', () => {
     redoStack.length = 0
     editor.setStore(graphStoreInstance.value)
     notify()
+    dirty.value = false
   }
 
   function loadSample(editor: GraphEditor) {
@@ -204,6 +208,11 @@ export const useGraphStore = defineStore('graph', () => {
     redoStack.length = 0
     editor.setStore(graphStoreInstance.value)
     notify()
+    dirty.value = false
+  }
+
+  function markClean() {
+    dirty.value = false
   }
 
   function saveToFile() {
@@ -337,6 +346,8 @@ export const useGraphStore = defineStore('graph', () => {
     copySelection,
     pasteClipboard,
     hasClipboard,
+    dirty,
+    markClean,
     deleteSelection,
     notify,
   }

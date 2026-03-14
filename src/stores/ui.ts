@@ -19,9 +19,34 @@ export const useUIStore = defineStore('ui', () => {
   const connectionSourceNode = ref<number | null>(null)
   const documentModalOpen = ref(false)
   const relationTypesModalOpen = ref(false)
+  const shortcutsModalOpen = ref(false)
   const statusSections = shallowRef<StatusSection[]>([])
   const hintText = ref('')
   const hintGeneration = ref(0)
+
+  // Confirmation modal
+  const confirmModalOpen = ref(false)
+  const pendingAction = shallowRef<{
+    message: string
+    onSave: () => void
+    onDiscard: () => void
+  } | null>(null)
+
+  function requestConfirmation(opts: { message: string; onSave: () => void; onDiscard: () => void }) {
+    pendingAction.value = opts
+    confirmModalOpen.value = true
+  }
+
+  function resolveConfirmation(choice: 'save' | 'discard' | 'cancel') {
+    if (choice === 'save') pendingAction.value?.onSave()
+    else if (choice === 'discard') pendingAction.value?.onDiscard()
+    pendingAction.value = null
+    confirmModalOpen.value = false
+  }
+
+  function closeConfirmModal() {
+    resolveConfirmation('cancel')
+  }
 
   function openSidebar() { sidebarOpen.value = true }
   function closeSidebar() { sidebarOpen.value = false }
@@ -30,6 +55,8 @@ export const useUIStore = defineStore('ui', () => {
   function closeDocumentModal() { documentModalOpen.value = false }
   function openRelationTypesModal() { relationTypesModalOpen.value = true }
   function closeRelationTypesModal() { relationTypesModalOpen.value = false }
+  function openShortcutsModal() { shortcutsModalOpen.value = true }
+  function closeShortcutsModal() { shortcutsModalOpen.value = false }
 
   function setStatusSection(key: string, section: Omit<StatusSection, 'id'>) {
     const entry = { ...section, id: key }
@@ -69,10 +96,18 @@ export const useUIStore = defineStore('ui', () => {
     closeDocumentModal,
     openRelationTypesModal,
     closeRelationTypesModal,
+    shortcutsModalOpen,
+    openShortcutsModal,
+    closeShortcutsModal,
     setStatusSection,
     clearStatusSection,
     hintText,
     setHint,
     clearHint,
+    confirmModalOpen,
+    pendingAction,
+    requestConfirmation,
+    resolveConfirmation,
+    closeConfirmModal,
   }
 })

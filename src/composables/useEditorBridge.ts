@@ -4,6 +4,8 @@ import { GraphEditor } from '../graph/editor'
 import { addFpsDisplay } from '../components/fps'
 import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
+import { useShortcuts } from './useShortcuts'
+import type { ShortcutActions } from '../shortcuts/types'
 
 export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   const graphStore = useGraphStore()
@@ -56,6 +58,82 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     })
   }
 
+  const actions: ShortcutActions = {
+    'undo': {
+      onPress: () => {
+        if (!editor.value) return
+        graphStore.undo(editor.value)
+        updateSelectionStatus(editor.value)
+        updateGraphSummary()
+      },
+    },
+    'redo': {
+      onPress: () => {
+        if (!editor.value) return
+        graphStore.redo(editor.value)
+        updateSelectionStatus(editor.value)
+        updateGraphSummary()
+      },
+    },
+    'redo-alt': {
+      onPress: () => {
+        if (!editor.value) return
+        graphStore.redo(editor.value)
+        updateSelectionStatus(editor.value)
+        updateGraphSummary()
+      },
+    },
+    'copy': {
+      onPress: () => {
+        if (!editor.value) return
+        graphStore.copySelection(editor.value.getSelectedNodeSet())
+      },
+    },
+    'paste': {
+      onPress: () => {
+        if (!editor.value) return
+        graphStore.pasteClipboard(editor.value)
+        updateGraphSummary()
+      },
+    },
+    'delete': {
+      onPress: () => {
+        if (!editor.value) return
+        graphStore.deleteSelection(editor.value)
+        updateSelectionStatus(editor.value)
+        updateGraphSummary()
+      },
+    },
+    'pan': {
+      onHold: () => editor.value?.setSpacePressed(true),
+      onRelease: () => editor.value?.setSpacePressed(false),
+    },
+    'fit-to-graph': {
+      onPress: () => editor.value?.fitToGraph(),
+    },
+    'zoom-in': {
+      onPress: () => editor.value?.zoomIn(),
+    },
+    'zoom-out': {
+      onPress: () => editor.value?.zoomOut(),
+    },
+    'toggle-panel': {
+      onPress: () => ui.togglePanel(),
+    },
+    'clear-selection': {
+      onPress: () => {
+        if (editor.value) {
+          editor.value.selectedNodes.clear()
+          editor.value.refreshHighlights()
+        }
+        graphStore.clearSelection()
+        if (editor.value) updateSelectionStatus(editor.value)
+      },
+    },
+  }
+
+  useShortcuts(actions)
+
   async function init() {
     if (!canvasHost.value) return
 
@@ -77,28 +155,6 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
       },
       onGraphChange: () => {
         graphStore.notify()
-        updateGraphSummary()
-      },
-      onDeleteSelection: () => {
-        graphStore.deleteSelection(ed)
-        updateSelectionStatus(ed)
-        updateGraphSummary()
-      },
-      onUndo: () => {
-        graphStore.undo(ed)
-        updateSelectionStatus(ed)
-        updateGraphSummary()
-      },
-      onRedo: () => {
-        graphStore.redo(ed)
-        updateSelectionStatus(ed)
-        updateGraphSummary()
-      },
-      onCopy: () => {
-        graphStore.copySelection(ed.getSelectedNodeSet())
-      },
-      onPaste: () => {
-        graphStore.pasteClipboard(ed)
         updateGraphSummary()
       },
       onDragStart: () => {

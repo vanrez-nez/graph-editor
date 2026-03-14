@@ -12,9 +12,9 @@ const zoomInHtml = createElement(ZoomIn).outerHTML
 
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 
-const zoomOutHint = useStatusHint('Zoom out')
-const fitHint = useStatusHint('Fit graph to view')
-const zoomInHint = useStatusHint('Zoom in')
+const zoomOutHint = useStatusHint('Zoom out', 'zoom-out')
+const fitHint = useStatusHint('Fit graph to view', 'fit-to-graph')
+const zoomInHint = useStatusHint('Zoom in', 'zoom-in')
 </script>
 
 <template>

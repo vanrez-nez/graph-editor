@@ -33,10 +33,10 @@ function handlePaste() {
   if (editor.value) graph.pasteClipboard(editor.value)
 }
 
-const undoHint = useStatusHint('Undo')
-const redoHint = useStatusHint('Redo')
-const copyHint = useStatusHint('Copy selection')
-const pasteHint = useStatusHint('Paste')
+const undoHint = useStatusHint('Undo', 'undo')
+const redoHint = useStatusHint('Redo', 'redo')
+const copyHint = useStatusHint('Copy selection', 'copy')
+const pasteHint = useStatusHint('Paste', 'paste')
 </script>
 
 <template>

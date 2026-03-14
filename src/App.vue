@@ -2,6 +2,7 @@
 import { ref, provide, onMounted } from 'vue'
 import { useUIStore } from './stores/ui'
 import { useGraphStore } from './stores/graph'
+import { useDocumentStore } from './stores/documents'
 import { useEditorBridge } from './composables/useEditorBridge'
 import AppMenu from './components/AppMenu.vue'
 import ViewWidget from './components/ViewWidget.vue'
@@ -11,9 +12,12 @@ import ContainerPanel from './components/ContainerPanel.vue'
 import StatusBar from './components/StatusBar.vue'
 import DocumentModal from './components/DocumentModal.vue'
 import RelationTypesModal from './components/RelationTypesModal.vue'
+import ConfirmModal from './components/ConfirmModal.vue'
+import ShortcutsModal from './components/ShortcutsModal.vue'
 
 const ui = useUIStore()
 const graph = useGraphStore()
+const docs = useDocumentStore()
 
 const canvasHost = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -25,9 +29,14 @@ provide('fileInput', fileInput)
 
 onMounted(init)
 
-async function onFileChange() {
-  if (!fileInput.value?.files?.length) return
-  const file = fileInput.value.files[0]
+function quickSave() {
+  const name = graph.getStore().name.trim() || 'Untitled'
+  const data = graph.getStore().cloneData()
+  docs.saveDocument(name, data)
+  graph.markClean()
+}
+
+async function doLoadFile(file: File) {
   try {
     if (editor.value) await graph.loadFromFile(file, editor.value)
   } catch (error) {
@@ -36,6 +45,20 @@ async function onFileChange() {
   } finally {
     if (fileInput.value) fileInput.value.value = ''
   }
+}
+
+function onFileChange() {
+  if (!fileInput.value?.files?.length) return
+  const file = fileInput.value.files[0]
+  if (graph.dirty) {
+    ui.requestConfirmation({
+      message: 'You have unsaved changes that will be lost.',
+      onSave: () => { quickSave(); doLoadFile(file) },
+      onDiscard: () => { doLoadFile(file) },
+    })
+    return
+  }
+  doLoadFile(file)
 }
 </script>
 
@@ -54,6 +77,8 @@ async function onFileChange() {
     <StatusBar />
     <DocumentModal />
     <RelationTypesModal />
+    <ShortcutsModal />
+    <ConfirmModal />
   </div>
 </template>
 

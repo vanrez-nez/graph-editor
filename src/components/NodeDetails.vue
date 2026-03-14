@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, ref, type Ref } from 'vue'
 import { useGraphStore } from '../stores/graph'
-import { BaseInput, BaseTextarea, BaseTabs } from './ui'
+import { BaseInput, BaseTabs } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkRow from './LinkRow.vue'
 
@@ -26,14 +26,6 @@ const nodeTitle = computed({
   set: (val: string) => {
     graph.snapshotField('title')
     graph.updateNode(nodeIndex.value, { title: val }, editor.value ?? undefined)
-  },
-})
-
-const nodeDescription = computed({
-  get: () => node.value?.[2] ?? '',
-  set: (val: string) => {
-    graph.snapshotField('description')
-    graph.updateNode(nodeIndex.value, { description: val }, editor.value ?? undefined)
   },
 })
 
@@ -62,10 +54,6 @@ const activeLinks = computed(() =>
     <div class="field">
       <label for="node-title">Title</label>
       <BaseInput id="node-title" v-model="nodeTitle" />
-    </div>
-    <div class="field">
-      <label for="node-description">Description</label>
-      <BaseTextarea id="node-description" rows="6" v-model="nodeDescription" />
     </div>
     <div class="menu-divider"></div>
     <BaseTabs v-model="activeConnectionTab" :tabs="connectionTabs" />

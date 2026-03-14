@@ -57,14 +57,13 @@ const TITLE_STYLE = new TextStyle({
   wordWrapWidth: NODE_WIDTH - 24,
 })
 
-const DESCRIPTION_STYLE = new TextStyle({
-  fontFamily: 'Menlo, Monaco, Consolas, monospace',
-  fontSize: 11,
-  fill: 0xb2bac8,
-  wordWrap: true,
-  wordWrapWidth: NODE_WIDTH - 24,
-  lineHeight: 14,
-})
+const TITLE_MIN_SCREEN_PX = 9
+const TITLE_WRAP_WIDTH = NODE_WIDTH - 24
+const TITLE_SCALE_LEVELS: Array<[zoomThreshold: number, scale: number]> = [
+  [0.5625, 1],
+  [0.375, 1.5],
+  [0, 2.5],
+]
 
 type SlotSide = 'top' | 'right' | 'bottom' | 'left'
 type LinkRole = 'source' | 'target'
@@ -87,7 +86,6 @@ interface NodeView {
   content: Container
   contentMask: Graphics
   title: Text
-  description: Text
   height: number
 }
 
@@ -142,11 +140,6 @@ interface MarqueeState {
 interface EditorCallbacks {
   onSelectionChange?: () => void
   onGraphChange?: () => void
-  onDeleteSelection?: () => void
-  onUndo?: () => void
-  onRedo?: () => void
-  onCopy?: () => void
-  onPaste?: () => void
   onDragStart?: () => void
   onDragMove?: () => void
 }
@@ -210,7 +203,7 @@ export class GraphEditor {
   private viewX = 0
   private viewY = 0
   private zoom = 1
-  private detailMode = 2
+  private detailMode = 0
   private overlapState: OverlapState = createInitialOverlapState()
   private overlapDirty = false
   private dashOffset = 0
@@ -243,8 +236,6 @@ export class GraphEditor {
     this.app.ticker.add(this.processAlphaAnimation)
     this.updateCanvasCursor()
     window.addEventListener('resize', this.handleResize)
-    window.addEventListener('keydown', this.handleKeyDown)
-    window.addEventListener('keyup', this.handleKeyUp)
     this.app.canvas.addEventListener('wheel', this.handleWheel, { passive: false })
   }
 
@@ -291,10 +282,9 @@ export class GraphEditor {
       return
     }
 
-    const [, title, description, [x, y]] = node
+    const [, title, , [x, y]] = node
     view.container.position.set(x, y)
     view.title.text = title
-    view.description.text = description
     this.invalidateConnectorAssignments(index)
     this.updateNodeLayout(index)
     this.redrawNodeFrame(index)
@@ -351,7 +341,7 @@ export class GraphEditor {
         ? selectedLink === index
         : connectedLinks.has(index)
       const isHovered = hoveredLink === index
-      const target = !hasContext || isHighlighted || isHovered ? 1 : DIM_EDGE_ALPHA
+      const target = isHighlighted || isHovered ? 1 : DIM_EDGE_ALPHA
       this.edgeAlphaTargets.set(index, target)
     }
   }
@@ -364,8 +354,6 @@ export class GraphEditor {
     this.app.ticker.remove(this.processAlphaAnimation)
     this.app.canvas.removeEventListener('wheel', this.handleWheel)
     window.removeEventListener('resize', this.handleResize)
-    window.removeEventListener('keydown', this.handleKeyDown)
-    window.removeEventListener('keyup', this.handleKeyUp)
   }
 
   private clearScene() {
@@ -390,7 +378,7 @@ export class GraphEditor {
   }
 
   private buildNodes() {
-    this.store.nodes.forEach(([, titleValue, descriptionValue, [x, y]], index) => {
+    this.store.nodes.forEach(([, titleValue, , [x, y]], index) => {
       const container = new Container()
       container.position.set(x, y)
       container.eventMode = 'static'
@@ -409,17 +397,9 @@ export class GraphEditor {
       title.position.set(12, 10)
       title.eventMode = 'none'
 
-      const description = new Text({
-        text: descriptionValue,
-        style: DESCRIPTION_STYLE,
-      })
-      description.position.set(12, 38)
-      description.eventMode = 'none'
-
       container.addChild(frame)
       container.addChild(slotLayer)
       content.addChild(title)
-      content.addChild(description)
       content.mask = contentMask
       container.addChild(contentMask)
       container.addChild(content)
@@ -450,7 +430,6 @@ export class GraphEditor {
         content,
         contentMask,
         title,
-        description,
         height: NODE_HEIGHT,
       })
       this.nodeLayer.addChild(container)
@@ -548,10 +527,8 @@ export class GraphEditor {
     this.drawSlotMarkers(index, view.frame, isSelected || isConnected || isHovered || isHoverLinked)
     this.redrawSlotHitAreas(index, isSelected || isConnected || isHovered || isHoverLinked)
 
-    const showTitle = this.zoom >= 0.35
-    const showDescription = this.zoom >= 0.55
-    view.title.visible = showTitle
-    view.description.visible = showDescription
+    view.title.visible = true
+
   }
 
   private redrawSlotHitAreas(index: number, active: boolean) {
@@ -935,61 +912,10 @@ export class GraphEditor {
     this.refreshVisibility()
   }
 
-  private readonly handleKeyDown = (event: KeyboardEvent) => {
-    const target = event.target
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
-      return
-    }
-
-    if (event.code === 'Space') {
-      event.preventDefault()
-      if (!this.spacePressed) {
-        this.spacePressed = true
-        this.updateCanvasCursor()
-      }
-      return
-    }
-
-    if (event.code === 'Delete' || event.code === 'Backspace') {
-      if (this.store.selectedNode !== null || this.store.selectedLink !== null) {
-        event.preventDefault()
-        this.callbacks.onDeleteSelection?.()
-      }
-      return
-    }
-
-    const mod = event.metaKey || event.ctrlKey
-    if (mod && event.code === 'KeyZ' && !event.shiftKey) {
-      event.preventDefault()
-      this.callbacks.onUndo?.()
-      return
-    }
-    if (mod && ((event.code === 'KeyZ' && event.shiftKey) || event.code === 'KeyY')) {
-      event.preventDefault()
-      this.callbacks.onRedo?.()
-      return
-    }
-    if (mod && event.code === 'KeyC') {
-      event.preventDefault()
-      this.callbacks.onCopy?.()
-      return
-    }
-    if (mod && event.code === 'KeyV') {
-      event.preventDefault()
-      this.callbacks.onPaste?.()
-      return
-    }
-  }
-
-  private readonly handleKeyUp = (event: KeyboardEvent) => {
-    if (event.code !== 'Space') {
-      return
-    }
-
-    if (this.spacePressed) {
-      this.spacePressed = false
-      this.updateCanvasCursor()
-    }
+  setSpacePressed(value: boolean) {
+    if (this.spacePressed === value) return
+    this.spacePressed = value
+    this.updateCanvasCursor()
   }
 
   private zoomAt(screenX: number, screenY: number, nextZoom: number) {
@@ -1139,10 +1065,13 @@ export class GraphEditor {
     this.refreshBackground()
     this.refreshVisibility()
 
-    const nextDetailMode = this.zoom >= 0.55 ? 2 : this.zoom >= 0.35 ? 1 : 0
+    const nextDetailMode = TITLE_SCALE_LEVELS.findIndex(([threshold]) => this.zoom >= threshold)
     if (nextDetailMode !== this.detailMode) {
       this.detailMode = nextDetailMode
-      for (const index of this.nodeViews.keys()) {
+      const scale = TITLE_SCALE_LEVELS[nextDetailMode][1]
+      TITLE_STYLE.wordWrapWidth = TITLE_WRAP_WIDTH / scale
+      for (const [index, view] of this.nodeViews) {
+        view.title.scale.set(scale)
         this.redrawNodeFrame(index)
       }
     }
@@ -1463,10 +1392,6 @@ export class GraphEditor {
       const [, , , [x, y]] = this.store.nodes[index]
       const visible = intersectsRect(padded, new Rectangle(x, y, NODE_WIDTH, this.getNodeHeight(index)))
       view.container.visible = visible
-      if (visible) {
-        view.title.visible = this.zoom >= 0.35
-        view.description.visible = this.zoom >= 0.55
-      }
     }
 
     for (const [, view] of this.edgeViews) {
@@ -1502,12 +1427,10 @@ export class GraphEditor {
     }
 
     const titleY = 10
-    const descriptionY = titleY + view.title.height + 10
-    const measuredHeight = Math.ceil(descriptionY + view.description.height + 14)
+    const measuredHeight = Math.ceil(titleY + view.title.height + 14)
     const nextHeight = clamp(measuredHeight, NODE_HEIGHT, NODE_MAX_HEIGHT)
 
     view.title.position.set(12, titleY)
-    view.description.position.set(12, descriptionY)
     view.height = nextHeight
     view.container.hitArea = new Rectangle(0, 0, NODE_WIDTH, nextHeight)
 
@@ -1616,7 +1539,7 @@ export class GraphEditor {
   }
 
   private drawSlotMarkers(index: number, graphics: Graphics, active: boolean) {
-    if (!active || this.zoom < 0.45) {
+    if (this.zoom < MIN_ZOOM) {
       return
     }
 
@@ -1629,17 +1552,19 @@ export class GraphEditor {
       const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
       const markerSize = getSlotMarkerSize(side, slotCount, this.getNodeHeight(index))
 
-      for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
-        const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
-        graphics.rect(
-          point.x - markerSize / 2,
-          point.y - markerSize / 2,
-          markerSize,
-          markerSize,
-        ).fill({
-          color: EMPTY_SLOT_COLOR,
-          alpha: 0.9,
-        })
+      if (active) {
+        for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
+          const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
+          graphics.rect(
+            point.x - markerSize / 2,
+            point.y - markerSize / 2,
+            markerSize,
+            markerSize,
+          ).fill({
+            color: EMPTY_SLOT_COLOR,
+            alpha: 0.9,
+          })
+        }
       }
 
       assignments.forEach((assignment) => {
@@ -2408,7 +2333,7 @@ function getBorderSlotPosition(side: SlotSide, slotIndex: number, slotCount: num
 function getSlotMarkerSize(side: SlotSide, slotCount: number, nodeHeight = NODE_HEIGHT) {
   const sideLength = side === 'left' || side === 'right' ? nodeHeight - 28 : NODE_WIDTH - 36
   const spacing = slotCount <= 1 ? sideLength : sideLength / (slotCount - 1)
-  return clamp(Math.floor(spacing * 0.55), 3, 8)
+  return clamp(Math.floor(spacing * 0.55), 6, 16)
 }
 
 function buildFallbackRoutePoints(

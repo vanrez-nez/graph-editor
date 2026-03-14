@@ -3,12 +3,13 @@ import { inject, type Ref } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
 import { BaseButton, MenuItem } from './ui'
-import { createElement, Upload, Download, Files, X } from 'lucide'
+import { createElement, Upload, Download, Files, Keyboard, X } from 'lucide'
 import type { GraphEditor } from '../graph/editor'
 
 const uploadHtml = createElement(Upload).outerHTML
 const downloadHtml = createElement(Download).outerHTML
 const filesHtml = createElement(Files).outerHTML
+const keyboardHtml = createElement(Keyboard).outerHTML
 const xHtml = createElement(X).outerHTML
 
 const ui = useUIStore()
@@ -31,6 +32,11 @@ function handleDocuments() {
   ui.openDocumentModal()
 }
 
+function handleShortcuts() {
+  ui.closeSidebar()
+  ui.openShortcutsModal()
+}
+
 declare const __APP_VERSION__: string
 const appVersion = __APP_VERSION__
 </script>
@@ -47,6 +53,7 @@ const appVersion = __APP_VERSION__
       <MenuItem :icon-html="filesHtml" @click="handleDocuments">Documents…</MenuItem>
       <MenuItem :icon-html="uploadHtml" @click="handleLoad">Load JSON…</MenuItem>
       <MenuItem :icon-html="downloadHtml" @click="handleSave">Save JSON…</MenuItem>
+      <MenuItem :icon-html="keyboardHtml" @click="handleShortcuts">Keyboard Shortcuts…</MenuItem>
     </div>
     <div class="sidebar-footer">v{{ appVersion }}</div>
   </aside>

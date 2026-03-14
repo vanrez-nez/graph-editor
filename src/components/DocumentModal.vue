@@ -42,6 +42,13 @@ function close() {
   ui.closeDocumentModal()
 }
 
+function quickSave() {
+  const name = graph.getStore().name.trim() || 'Untitled'
+  const data = graph.getStore().cloneData()
+  docs.saveDocument(name, data)
+  graph.markClean()
+}
+
 function handleSave() {
   if (selectedDocId.value) {
     handleOverwrite(selectedDocId.value)
@@ -53,18 +60,32 @@ function handleSave() {
   if (!name) return
   const data = graph.getStore().cloneData()
   docs.saveDocument(name, data)
+  graph.markClean()
   newName.value = ''
 }
 
-function handleOpen(id: string) {
+function proceedOpen(id: string) {
   const data = docs.loadDocument(id)
   if (editor.value) graph.loadData(data, editor.value)
   close()
 }
 
+function handleOpen(id: string) {
+  if (graph.dirty) {
+    ui.requestConfirmation({
+      message: 'You have unsaved changes that will be lost.',
+      onSave: () => { quickSave(); proceedOpen(id) },
+      onDiscard: () => { proceedOpen(id) },
+    })
+    return
+  }
+  proceedOpen(id)
+}
+
 function handleOverwrite(id: string) {
   const data = graph.getStore().cloneData()
   docs.overwriteDocument(id, data)
+  graph.markClean()
 }
 
 function handleDelete(id: string) {
