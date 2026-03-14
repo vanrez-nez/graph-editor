@@ -7,3 +7,16 @@ export function debounce<T extends (...args: unknown[]) => void>(fn: T, ms: numb
   debounced.cancel = () => clearTimeout(timer)
   return debounced
 }
+
+const dtf = new Intl.DateTimeFormat(undefined, {
+  month: 'short', day: 'numeric', year: 'numeric',
+  hour: '2-digit', minute: '2-digit',
+})
+
+export function formatTimeAgo(epochMs: number): string {
+  const diff = Date.now() - epochMs
+  if (diff < 60_000) return 'just now'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
+  return dtf.format(epochMs)
+}

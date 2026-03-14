@@ -620,6 +620,136 @@ code {
   text-overflow: ellipsis;
 }
 
+/* ── Document modal ── */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-backdrop);
+}
+
+.modal-panel {
+  width: 480px;
+  max-width: calc(100vw - 2rem);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-panel-bg);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.modal-header h2 {
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+
+.modal-close {
+  width: 2rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 1.2rem;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+}
+
+.modal-close:hover {
+  border-color: var(--border-hover);
+  color: var(--color-text-bright);
+}
+
+.modal-save-row {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.modal-save-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-doc-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem;
+}
+
+.modal-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border-link-row);
+  border-radius: var(--radius-lg);
+  padding: 0.55rem 0.65rem;
+  margin-bottom: 0.35rem;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.modal-doc-row:hover {
+  border-color: var(--border-hover);
+  background: var(--color-hover-bg);
+}
+
+.modal-doc-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.modal-doc-name {
+  color: var(--color-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modal-doc-time {
+  color: var(--color-text-dim);
+  font-size: var(--font-size-label);
+}
+
+.modal-doc-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.modal-doc-actions button {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+.modal-empty {
+  color: var(--color-text-dim);
+  font-size: 0.9rem;
+  padding: 1rem;
+  text-align: center;
+}
+
 @media (max-width: 480px) {
   .sidebar {
     width: 100%;

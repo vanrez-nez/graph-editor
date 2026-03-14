@@ -3,6 +3,7 @@ import { inject, type Ref } from 'vue'
 import { createElement, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
+import { BaseButton } from './ui'
 import { debounce } from '../utils'
 import type { GraphEditor } from '../graph/editor'
 import LinkChain from './LinkChain.vue'
@@ -61,7 +62,7 @@ function onRemove(e: Event) {
       toLabel="this" :toClass="'link-box--self'"
       :relSlotted="true" :toSlotted="true"
     />
-    <button class="remove-btn" @click="onRemove" v-html="createTrashIcon()"></button>
+    <BaseButton class="remove-btn" @click="onRemove"><span v-html="createTrashIcon()" /></BaseButton>
   </div>
 </template>
 

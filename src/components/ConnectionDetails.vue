@@ -3,6 +3,7 @@ import { computed, inject, ref, type Ref } from 'vue'
 import { createElement, Trash2, ArrowLeft } from 'lucide'
 import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
+import { BaseButton, BaseInput } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkChain from './LinkChain.vue'
 
@@ -54,7 +55,7 @@ const arrowHtml = createElement(ArrowLeft).outerHTML
 <template>
   <section class="panel">
     <div class="panel-header">
-      <button v-if="showBack" class="back-btn" @click="backToNode" v-html="arrowHtml"></button>
+      <BaseButton v-if="showBack" class="back-btn" @click="backToNode"><span v-html="arrowHtml" /></BaseButton>
       <h2>Connection</h2>
     </div>
     <div class="connection-chain-display">
@@ -70,12 +71,12 @@ const arrowHtml = createElement(ArrowLeft).outerHTML
     <div class="field">
       <label for="selection-relation">Relation</label>
       <div class="inline-row">
-        <input id="selection-relation" type="text" list="relation-options" autocomplete="off"
-          v-model="relationInput" :class="{ invalid: relationInvalid }" @input="onRelationInput" />
+        <BaseInput id="selection-relation" list="relation-options" autocomplete="off"
+          v-model="relationInput" :invalid="relationInvalid" @input="onRelationInput" />
         <datalist id="relation-options">
           <option v-for="opt in relationOptions" :key="opt" :value="opt" />
         </datalist>
-        <button class="remove-btn" @click="removeLink" v-html="trashHtml"></button>
+        <BaseButton class="remove-btn" @click="removeLink"><span v-html="trashHtml" /></BaseButton>
       </div>
     </div>
   </section>

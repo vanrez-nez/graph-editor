@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, type Ref } from 'vue'
 import { useGraphStore } from '../stores/graph'
+import { BaseInput, BaseTextarea } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkRow from './LinkRow.vue'
 
@@ -51,15 +52,15 @@ const incoming = computed(() => store.value.incoming[nodeIndex.value] ?? [])
     <h2>Node</h2>
     <div class="field">
       <label for="node-id">ID</label>
-      <input id="node-id" type="text" v-model="nodeId" :class="{ invalid: nodeIdInvalid }" />
+      <BaseInput id="node-id" v-model="nodeId" :invalid="nodeIdInvalid" />
     </div>
     <div class="field">
       <label for="node-title">Title</label>
-      <input id="node-title" type="text" v-model="nodeTitle" />
+      <BaseInput id="node-title" v-model="nodeTitle" />
     </div>
     <div class="field">
       <label for="node-description">Description</label>
-      <textarea id="node-description" rows="6" v-model="nodeDescription"></textarea>
+      <BaseTextarea id="node-description" rows="6" v-model="nodeDescription" />
     </div>
     <div class="menu-divider"></div>
     <h2>Connections</h2>

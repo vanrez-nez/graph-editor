@@ -7,6 +7,7 @@ import AppMenu from './components/AppMenu.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import ContainerPanel from './components/ContainerPanel.vue'
 import StatusBar from './components/StatusBar.vue'
+import DocumentModal from './components/DocumentModal.vue'
 
 const ui = useUIStore()
 const graph = useGraphStore()
@@ -47,5 +48,6 @@ async function onFileChange() {
     <ContainerPanel />
     <AppSidebar />
     <StatusBar />
+    <DocumentModal />
   </div>
 </template>

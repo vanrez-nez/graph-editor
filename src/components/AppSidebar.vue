@@ -2,6 +2,7 @@
 import { computed, inject, type Ref } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
+import { BaseButton, BaseInput } from './ui'
 import type { GraphEditor } from '../graph/editor'
 
 const ui = useUIStore()
@@ -33,24 +34,30 @@ function handleSample() {
   ui.closeSidebar()
   if (editor.value) graph.loadSample(editor.value)
 }
+
+function handleDocuments() {
+  ui.closeSidebar()
+  ui.openDocumentModal()
+}
 </script>
 
 <template>
   <aside class="sidebar" :class="{ open: ui.sidebarOpen }">
-    <button class="sidebar-close" aria-label="Close sidebar" @click="ui.closeSidebar()">&#8249;</button>
+    <BaseButton class="sidebar-close" aria-label="Close sidebar" @click="ui.closeSidebar()">&#8249;</BaseButton>
     <div class="panel">
       <div class="sidebar-actions">
-        <button @click="handleLoad">Load JSON</button>
-        <button @click="handleSave">Save JSON</button>
-        <button @click="handleSample">Sample Graph</button>
+        <BaseButton @click="handleLoad">Load JSON</BaseButton>
+        <BaseButton @click="handleSave">Save JSON</BaseButton>
+        <BaseButton @click="handleDocuments">Documents</BaseButton>
+        <BaseButton @click="handleSample">Sample Graph</BaseButton>
       </div>
       <div class="menu-divider"></div>
       <label class="menu-snap-row">
-        <input type="checkbox" v-model="snapEnabled" /> Snap to grid
+        <BaseInput type="checkbox" v-model="snapEnabled" /> Snap to grid
       </label>
       <div class="menu-snap-size">
         <label>Grid size</label>
-        <input type="number" min="1" step="1" v-model.number="snapSize" />
+        <BaseInput type="number" min="1" step="1" v-model.number="snapSize" />
       </div>
     </div>
   </aside>

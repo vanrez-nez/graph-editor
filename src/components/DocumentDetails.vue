@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, type Ref } from 'vue'
 import { useGraphStore } from '../stores/graph'
+import { BaseButton, BaseInput, BaseTextarea } from './ui'
 import type { GraphEditor } from '../graph/editor'
 
 const graph = useGraphStore()
@@ -22,18 +23,18 @@ const docDescription = computed({
     <h2>Document</h2>
     <div class="field">
       <label for="doc-name">Name</label>
-      <input id="doc-name" type="text" placeholder="Untitled" v-model="docName" />
+      <BaseInput id="doc-name" placeholder="Untitled" v-model="docName" />
     </div>
     <div class="field">
       <label for="doc-description">Description</label>
-      <textarea id="doc-description" rows="3" placeholder="Add a description…" v-model="docDescription"></textarea>
+      <BaseTextarea id="doc-description" rows="3" placeholder="Add a description…" v-model="docDescription" />
     </div>
     <div class="menu-divider"></div>
     <h2>View</h2>
     <div class="view-controls">
-      <button @click="editor?.zoomOut()">−</button>
-      <button @click="editor?.fitToGraph()">Fit</button>
-      <button @click="editor?.zoomIn()">+</button>
+      <BaseButton @click="editor?.zoomOut()">−</BaseButton>
+      <BaseButton @click="editor?.fitToGraph()">Fit</BaseButton>
+      <BaseButton @click="editor?.zoomIn()">+</BaseButton>
     </div>
   </section>
 </template>

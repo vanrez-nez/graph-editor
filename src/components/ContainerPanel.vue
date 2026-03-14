@@ -2,6 +2,7 @@
 import { computed, inject, type Ref } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
+import { BaseButton } from './ui'
 import DocumentDetails from './DocumentDetails.vue'
 import NodeDetails from './NodeDetails.vue'
 import ConnectionDetails from './ConnectionDetails.vue'
@@ -27,7 +28,7 @@ function toggle() {
 
 <template>
   <aside class="container-panel" :class="{ collapsed: ui.panelCollapsed }">
-    <button class="container-panel-toggle" @click="toggle">{{ toggleLabel }}</button>
+    <BaseButton class="container-panel-toggle" @click="toggle">{{ toggleLabel }}</BaseButton>
     <div class="container-panel-content">
       <ConnectionDetails v-if="activePanel === 'connection'" />
       <NodeDetails v-else-if="activePanel === 'node'" />
