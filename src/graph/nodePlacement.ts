@@ -14,6 +14,7 @@ export function intersectsRect(a: Rectangle, b: Rectangle) {
 
 export function resolveNodeGroupMove(params: {
   nodeIndexes: number[]
+  candidateNodeIndexes?: number[]
   originPositions: Map<number, [number, number]>
   deltaX: number
   deltaY: number
@@ -51,6 +52,7 @@ export function resolveNodeGroupMove(params: {
 
 export function wouldOverlapNodeGroup(params: {
   nodeIndexes: number[]
+  candidateNodeIndexes?: number[]
   originPositions: Map<number, [number, number]>
   deltaX: number
   deltaY: number
@@ -58,8 +60,9 @@ export function wouldOverlapNodeGroup(params: {
   getNodeWidth: (index: number) => number
   getNodeHeight: (index: number) => number
 }) {
-  const { nodeIndexes, originPositions, deltaX, deltaY, nodes, getNodeWidth, getNodeHeight } = params
+  const { nodeIndexes, candidateNodeIndexes, originPositions, deltaX, deltaY, nodes, getNodeWidth, getNodeHeight } = params
   const movingSet = new Set(nodeIndexes)
+  const indexes = candidateNodeIndexes ?? nodes.map((_, index) => index)
   const movingBounds = nodeIndexes.map((nodeIndex) => {
     const [originX, originY] = originPositions.get(nodeIndex) ?? nodes[nodeIndex][3]
     return expandRect(
@@ -74,7 +77,7 @@ export function wouldOverlapNodeGroup(params: {
   })
 
   for (const movingRect of movingBounds) {
-    for (let index = 0; index < nodes.length; index += 1) {
+    for (const index of indexes) {
       if (movingSet.has(index)) {
         continue
       }

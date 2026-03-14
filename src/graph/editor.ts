@@ -6,7 +6,7 @@ import {
   Rectangle,
   TextStyle,
 } from 'pixi.js'
-import { GraphStore, NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH } from './model'
+import { GraphLink, GraphNode, GraphStore, NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH, type GraphNodeTuple } from './model'
 import {
   SIDE_ORDER,
   buildConnectorAssignments,
@@ -30,8 +30,6 @@ import {
   type SlotEndpointAssignment,
 } from './slotDrag'
 import {
-  findNodeSlotDragTarget,
-  findSlotPointerTarget,
   getBorderSlotPosition,
   getSlotHitSize,
   getSlotMarkerSize,
@@ -110,6 +108,12 @@ import {
   getFixedSlotEndpointAssignment,
   getSlotAnchor,
 } from './slotInteraction'
+import {
+  buildSliceGraph,
+  buildSlicePositions,
+  type SliceGraphData,
+} from './slice'
+import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from './layout'
 import { clamp, getLinkNodeSet } from './utils'
 
 const WORLD_PADDING = 160
@@ -167,6 +171,14 @@ interface EditorCallbacks {
   onDragStart?: () => void
   onDragMove?: () => void
   onNodeContextMenu?: (payload: { nodeIndex: number, clientX: number, clientY: number }) => void
+  onSliceChange?: (payload: { active: boolean, rootCount: number, visibleCount: number }) => void
+}
+
+interface SliceState extends SliceGraphData {
+  rootNodeIndexes: number[]
+  nodesByIndex: Map<number, GraphNode>
+  connectorsByIndex: Map<number, GraphLink>
+  previousView: { viewX: number, viewY: number, zoom: number }
 }
 
 export class GraphEditor {
@@ -186,6 +198,7 @@ export class GraphEditor {
   private readonly queuedEdges: number[] = []
   private readonly queuedEdgeSet = new Set<number>()
   private readonly selectedNodes = new Set<number>()
+  private sliceState: SliceState | null = null
   private hoveredNode: number | null = null
   private hoveredLink: number | null = null
   private hoveredSlot: HoveredSlotState | null = null
@@ -241,31 +254,63 @@ export class GraphEditor {
 
   setStore(store: GraphStore) {
     this.store = store
+    this.sliceState = null
+    this.cancelPendingViewSync()
     this.selectedNodes.clear()
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
     this.syncViewTo(this.getFitView())
     this.refreshHighlights()
+    this.emitSliceChange()
   }
 
   rebuild() {
     this.stopViewAnimation()
+    this.cancelPendingViewSync()
     this.selectedNodes.clear()
+    this.syncSliceState()
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
     this.syncView()
     this.refreshHighlights()
     this.refreshVisibility()
+    this.emitSliceChange()
   }
 
   get selectedNodeCount() {
     return this.selectedNodes.size
   }
 
+  get sliceActive() {
+    return this.sliceState !== null
+  }
+
+  get sliceVisibleNodeCount() {
+    return this.sliceState?.visibleNodeIndexes.length ?? 0
+  }
+
+  get sliceRootCount() {
+    return this.sliceState?.rootNodeIndexes.length ?? 0
+  }
+
   fitToGraph() {
     this.animateToView(this.getFitView())
+  }
+
+  fitToNodes(nodeIndexes: Iterable<number>, maxZoom = 1.1) {
+    const normalized = Array.from(
+      new Set(
+        [...nodeIndexes].filter((nodeIndex) => this.getVisibleNodeIndexes().includes(nodeIndex)),
+      ),
+    )
+
+    if (!normalized.length) {
+      return
+    }
+
+    this.animateToView(this.getFitViewForNodes(normalized, maxZoom))
   }
 
   zoomIn() {
@@ -278,12 +323,13 @@ export class GraphEditor {
 
   selectAllNodes() {
     this.selectedNodes.clear()
-    for (let index = 0; index < this.store.nodes.length; index += 1) {
+    const visibleNodeIndexes = this.getVisibleNodeIndexes()
+    for (const index of visibleNodeIndexes) {
       this.selectedNodes.add(index)
     }
 
     this.store.setLinkSelection(null)
-    this.store.setNodeSelection(this.store.nodes.length ? this.store.nodes.length - 1 : null)
+    this.store.setNodeSelection(visibleNodeIndexes.length ? visibleNodeIndexes[visibleNodeIndexes.length - 1] : null)
     this.refreshHighlights()
     this.callbacks.onSelectionChange?.()
   }
@@ -295,30 +341,226 @@ export class GraphEditor {
     this.callbacks.onSelectionChange?.()
   }
 
+  openSlice(nodeIndexes: number[]) {
+    const rootNodeIndexes = nodeIndexes
+      .filter((nodeIndex, index) =>
+        this.store.nodes[nodeIndex] &&
+        nodeIndexes.indexOf(nodeIndex) === index,
+      )
+
+    if (!rootNodeIndexes.length) {
+      return
+    }
+
+    this.stopViewAnimation()
+    this.cancelPendingViewSync()
+    this.resetInteractionState()
+    this.selectedNodes.clear()
+    for (const nodeIndex of rootNodeIndexes) {
+      if (this.store.nodes[nodeIndex]) {
+        this.selectedNodes.add(nodeIndex)
+      }
+    }
+    this.store.setLinkSelection(null)
+    this.store.setNodeSelection(rootNodeIndexes[rootNodeIndexes.length - 1] ?? null)
+    const nextSlice = buildSliceGraph({
+      rootNodeIndexes,
+      nodes: this.store.nodes,
+      links: this.store.links,
+      outgoing: this.store.outgoing,
+      incoming: this.store.incoming,
+    })
+    const nodesByIndex = new Map<number, GraphNode>()
+    for (const nodeIndex of nextSlice.visibleNodeIndexes) {
+      const node = this.store.nodes[nodeIndex]
+      if (node) {
+        nodesByIndex.set(nodeIndex, new GraphNode(nodeIndex, node))
+      }
+    }
+    const connectorsByIndex = new Map<number, GraphLink>()
+    for (const linkIndex of nextSlice.visibleLinkIndexes) {
+      const link = this.store.links[linkIndex]
+      if (link) {
+        connectorsByIndex.set(linkIndex, new GraphLink(linkIndex, link))
+      }
+    }
+    this.sliceState = {
+      ...nextSlice,
+      rootNodeIndexes,
+      nodesByIndex,
+      connectorsByIndex,
+      previousView: this.getViewState(),
+    }
+    this.syncSliceState(true)
+    this.clearScene()
+    this.buildNodes()
+    this.buildEdges()
+    this.syncViewTo(this.getFitView())
+    this.refreshHighlights()
+    this.refreshVisibility()
+    this.emitSliceChange()
+  }
+
+  closeSlice() {
+    const previousView = this.sliceState?.previousView ?? this.getViewState()
+    if (!this.sliceState) {
+      return false
+    }
+    let changed = false
+    for (const sliceNode of this.sliceState.nodesByIndex.values()) {
+      if (sliceNode.applyContentToStore(this.store)) {
+        changed = true
+      }
+    }
+
+    this.stopViewAnimation()
+    this.cancelPendingViewSync()
+    this.resetInteractionState()
+    this.sliceState = null
+    this.clearScene()
+    this.buildNodes()
+    this.buildEdges()
+    this.syncViewTo(previousView)
+    this.refreshHighlights()
+    this.refreshVisibility()
+    this.emitSliceChange()
+    return changed
+  }
+
+  applySliceLayout(algorithmId: GraphLayoutAlgorithmId, nodeIndexes?: Iterable<number>) {
+    if (!this.sliceState) {
+      return false
+    }
+
+    const targetNodeIndexes = Array.from(
+      new Set(
+        nodeIndexes
+          ? [...nodeIndexes].filter((nodeIndex) => this.sliceState?.visibleNodeSet.has(nodeIndex))
+          : this.sliceState.visibleNodeIndexes,
+      ),
+    ).sort((left, right) => left - right)
+
+    if (targetNodeIndexes.length === 0) {
+      return false
+    }
+
+    const localIndexByGlobal = new Map<number, number>()
+    targetNodeIndexes.forEach((nodeIndex, localIndex) => {
+      localIndexByGlobal.set(nodeIndex, localIndex)
+    })
+
+    const positions = runGraphLayoutAlgorithm(algorithmId, {
+      nodes: targetNodeIndexes.map((nodeIndex, localIndex) => {
+        const [x, y] = this.getNodePosition(nodeIndex)
+        const size = this.getNodeLayoutSize(nodeIndex)
+        return {
+          index: localIndex,
+          x,
+          y,
+          width: size.width,
+          height: size.height,
+        }
+      }),
+      links: this.sliceState.visibleLinkIndexes.flatMap((linkIndex) => {
+        const link = this.store.links[linkIndex]
+        if (!link) {
+          return []
+        }
+
+        const from = localIndexByGlobal.get(link[0])
+        const to = localIndexByGlobal.get(link[2])
+        if (from === undefined || to === undefined) {
+          return []
+        }
+
+        return [{ from, to }]
+      }),
+      gapX: 140,
+      gapY: 80,
+      clusterGapX: 240,
+      clusterGapY: 200,
+    })
+
+    for (const [localIndex, [x, y]] of positions) {
+      const nodeIndex = targetNodeIndexes[localIndex]
+      if (nodeIndex === undefined) {
+        continue
+      }
+
+      this.sliceState.nodesByIndex.get(nodeIndex)?.setPosition(x, y)
+    }
+
+    this.clearScene()
+    this.buildNodes()
+    this.buildEdges()
+    this.refreshHighlights()
+    this.refreshVisibility()
+    this.fitToNodes(targetNodeIndexes)
+    return true
+  }
+
+  getNodeData(index: number) {
+    if (!this.sliceState) {
+      return this.store.nodes[index] ?? null
+    }
+
+    return this.sliceState.nodesByIndex.get(index)?.toTuple() ?? this.store.nodes[index] ?? null
+  }
+
+  updateSliceNodeDraft(index: number, patch: { id?: string, title?: string, description?: string }) {
+    if (!this.sliceState) {
+      return false
+    }
+
+    const node = this.sliceState.nodesByIndex.get(index)
+    if (!node) {
+      return false
+    }
+
+    if (patch.id !== undefined) {
+      node.id = patch.id
+    }
+    if (patch.title !== undefined) {
+      node.title = patch.title
+    }
+    if (patch.description !== undefined) {
+      node.description = patch.description
+    }
+
+    this.refreshNode(index)
+    return true
+  }
+
   refreshNode(index: number) {
-    const node = this.store.nodes[index]
+    const node = this.getGraphNodes()[index]
     const view = this.nodeViews.get(index)
     if (!node || !view) {
       return
     }
 
-    const [, title, , [x, y]] = node
+    const [, title] = node
+    const [x, y] = this.getNodePosition(index)
     view.container.position.set(x, y)
     this.invalidateNodeTransform(index)
     view.title.text = title
     this.invalidateConnectorAssignments(index)
     this.updateNodeLayout(index)
     this.redrawNodeFrame(index)
-    for (const linkIndex of this.store.outgoing[index] ?? []) {
+    for (const linkIndex of this.getOutgoingLinks()[index] ?? []) {
       this.enqueueEdgeRoute(linkIndex, true)
     }
-    for (const linkIndex of this.store.incoming[index] ?? []) {
+    for (const linkIndex of this.getIncomingLinks()[index] ?? []) {
       this.enqueueEdgeRoute(linkIndex, true)
     }
     this.refreshVisibility()
   }
 
   rebuildEdges() {
+    if (this.sliceState) {
+      this.rebuild()
+      return
+    }
+
     for (const view of this.edgeViews.values()) {
       view.graphics.destroy()
     }
@@ -400,7 +642,9 @@ export class GraphEditor {
   }
 
   private buildNodes() {
-    this.store.nodes.forEach(([, titleValue, , [x, y]], index) => {
+    for (const index of this.getVisibleNodeIndexes()) {
+      const [, titleValue] = this.getGraphNodes()[index]
+      const [x, y] = this.getNodePosition(index)
       const view = createNodeView({
         index,
         title: titleValue,
@@ -458,11 +702,11 @@ export class GraphEditor {
       this.nodeLayer.addChild(view.container)
       this.updateNodeLayout(index)
       this.redrawNodeFrame(index)
-    })
+    }
   }
 
   private buildEdges() {
-    this.store.links.forEach((_, index) => {
+    for (const index of this.getVisibleLinkIndexes()) {
       const view = createEdgeView({
         index,
         onHoverStart: () => {
@@ -487,7 +731,7 @@ export class GraphEditor {
       this.edgeViews.set(index, view)
       this.edgeLayer.addChild(view.graphics)
       this.enqueueEdgeRoute(index)
-    })
+    }
   }
 
   private redrawNodeFrame(index: number) {
@@ -604,12 +848,13 @@ export class GraphEditor {
     const targetSlot = dragEndpoints?.target ?? this.getSlotAnchor(toIndex, fromIndex, index, 'target')
 
     if (recomputeRoute || dragEndpoints !== null || !view.segments.length) {
+      const routeNodes = this.getRouteNodes()
       view.segments = routeEdgeSegments({
         source: sourceSlot,
         target: targetSlot,
-        nodes: this.store.nodes,
-        linkCount: this.store.links.length,
-        getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
+        nodes: routeNodes.nodes,
+        linkCount: this.getVisibleLinkIndexes().length,
+        getNodeHeight: (nodeIndex) => routeNodes.getNodeHeight(nodeIndex),
       })
     }
     const segments = view.segments
@@ -671,7 +916,7 @@ export class GraphEditor {
       startScreenY: event.global.y,
       worldX: worldPoint.x,
       worldY: worldPoint.y,
-      nodes: this.store.nodes,
+      nodes: this.getGraphNodes(),
     })
     this.updateCanvasCursor()
   }
@@ -683,8 +928,7 @@ export class GraphEditor {
     slotAssignments: ConnectorAssignment[],
     event: FederatedPointerEvent,
   ) {
-    const node = this.store.nodes[nodeIndex]
-    const [, , , [nx, ny]] = node
+    const [nx, ny] = this.getNodePosition(nodeIndex)
     const sideIndex = SIDE_ORDER.indexOf(side)
     const allAssignments = this.getConnectorAssignments(nodeIndex)
     const slotCount = this.getRenderedSlotCount(sideIndex, allAssignments[side])
@@ -757,14 +1001,35 @@ export class GraphEditor {
     if (!view || !view.slotsActive) {
       return null
     }
+    const nodeHeight = this.getNodeHeight(nodeIndex)
+    const sideAssignments = this.getConnectorAssignments(nodeIndex)
 
-    return findSlotPointerTarget({
-      localX,
-      localY,
-      nodeHeight: this.getNodeHeight(nodeIndex),
-      sideAssignments: this.getConnectorAssignments(nodeIndex),
-      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
-    })
+    for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex += 1) {
+      const side = SIDE_ORDER[sideIndex]
+      const assignments = sideAssignments[side]
+      const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
+      const markerSize = getSlotMarkerSize(side, slotCount, nodeHeight)
+      const hitSize = getSlotHitSize(markerSize)
+      const grouped = groupConnectorAssignmentsBySlot(assignments)
+
+      for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
+        const point = getBorderSlotPosition(side, slotIndex, slotCount, nodeHeight)
+        if (
+          Math.abs(localX - point.x) > hitSize / 2 ||
+          Math.abs(localY - point.y) > hitSize / 2
+        ) {
+          continue
+        }
+
+        return {
+          side,
+          slotIndex,
+          assignments: grouped.get(slotIndex) ?? [],
+        }
+      }
+    }
+
+    return null
   }
 
   private readonly handleStagePointerDown = (event: FederatedPointerEvent) => {
@@ -860,7 +1125,9 @@ export class GraphEditor {
       }
 
       if (!this.dragState.moved) {
-        this.callbacks.onDragStart?.()
+        if (!this.sliceState) {
+          this.callbacks.onDragStart?.()
+        }
       }
       this.dragState.moved = true
       this.updateCanvasCursor()
@@ -871,16 +1138,16 @@ export class GraphEditor {
         worldY: worldPoint.y,
         snapEnabled: this.store.snapEnabled,
         snapSize: this.store.snapSize,
-        nodes: this.store.nodes,
+        nodes: this.getGraphNodes(),
         links: this.store.links,
-        outgoing: this.store.outgoing,
-        incoming: this.store.incoming,
+        outgoing: this.getOutgoingLinks(),
+        incoming: this.getIncomingLinks(),
         resolveNodeGroupMove: (nodeIndexes, originPositions, deltaX, deltaY) =>
           this.resolveNodeGroupMove(nodeIndexes, originPositions, deltaX, deltaY),
       })
 
       for (const [nodeIndex, [resolvedX, resolvedY]] of plan.positions) {
-        this.store.moveNode(nodeIndex, resolvedX, resolvedY)
+        this.setNodePosition(nodeIndex, resolvedX, resolvedY)
         this.invalidateConnectorAssignments(nodeIndex)
         const nodeView = this.nodeViews.get(nodeIndex)
         nodeView?.container.position.set(resolvedX, resolvedY)
@@ -896,7 +1163,9 @@ export class GraphEditor {
       }
 
       this.refreshVisibility()
-      this.callbacks.onDragMove?.()
+      if (!this.sliceState) {
+        this.callbacks.onDragMove?.()
+      }
       return
     }
 
@@ -960,7 +1229,7 @@ export class GraphEditor {
     if (this.dragState && event.pointerId === this.dragState.pointerId) {
       this.refreshHighlights()
 
-      if (this.dragState.moved) {
+      if (this.dragState.moved && !this.sliceState) {
         this.callbacks.onGraphChange?.()
       }
       this.dragState = null
@@ -1019,6 +1288,9 @@ export class GraphEditor {
   }
 
   private readonly handleResize = () => {
+    if (this.app.stage.destroyed || this.world.destroyed) {
+      return
+    }
     this.app.stage.hitArea = this.app.screen
     this.refreshBackground()
     this.refreshVisibility()
@@ -1085,7 +1357,7 @@ export class GraphEditor {
 
   private getFitView() {
     return this.getFitViewForNodes(
-      this.store.nodes.map((_, index) => index),
+      this.getVisibleNodeIndexes(),
       1,
     )
   }
@@ -1093,7 +1365,7 @@ export class GraphEditor {
   private getFitViewForNodes(nodeIndexes: number[], maxZoom = 1.1) {
     return getFitViewForNodes({
       nodeIndexes,
-      nodes: this.store.nodes,
+      nodes: this.getGraphNodes(),
       screen: this.app.screen,
       getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
@@ -1138,6 +1410,9 @@ export class GraphEditor {
     // avoids the transient "zoomed in" state until the user pans again.
     this.pendingViewSyncFrame = window.requestAnimationFrame(() => {
       this.pendingViewSyncFrame = null
+      if (!this.canApplyView()) {
+        return
+      }
       this.setView(target.viewX, target.viewY, target.zoom)
       this.invalidateWorldTransform()
     })
@@ -1153,13 +1428,21 @@ export class GraphEditor {
   }
 
   private invalidateWorldTransform() {
-    this.world._onUpdate()
+    if (!this.canApplyView()) {
+      return
+    }
+
+    this.world._onUpdate?.()
   }
 
   private invalidateNodeTransform(nodeIndex: number) {
     const view = this.nodeViews.get(nodeIndex)
-    view?.container._onUpdate()
-    this.world._onUpdate()
+    if (!view || view.container.destroyed || !this.canApplyView()) {
+      return
+    }
+
+    view.container._onUpdate?.()
+    this.world._onUpdate?.()
   }
 
   private readonly processViewAnimation = () => {
@@ -1184,6 +1467,10 @@ export class GraphEditor {
   }
 
   private applyView() {
+    if (!this.canApplyView()) {
+      return
+    }
+
     this.world.position.set(this.viewX, this.viewY)
     this.world.scale.set(this.zoom)
     this.refreshBackground()
@@ -1195,10 +1482,23 @@ export class GraphEditor {
       const scale = TITLE_SCALE_LEVELS[nextDetailMode][1]
       TITLE_STYLE.wordWrapWidth = TITLE_WRAP_WIDTH / scale
       for (const [index, view] of this.nodeViews) {
+        if (
+          view.container.destroyed
+          || view.title.destroyed
+          || view.title.parent === null
+          || !view.title.scale
+          || (view.title.scale as { _observer?: unknown })._observer == null
+        ) {
+          continue
+        }
         view.title.scale.set(scale)
         this.redrawNodeFrame(index)
       }
     }
+  }
+
+  private canApplyView() {
+    return !this.app.stage.destroyed && !this.world.destroyed
   }
 
   private getViewState() {
@@ -1233,7 +1533,8 @@ export class GraphEditor {
     const { selection, lastSelected } = getMarqueeSelection({
       baseSelection: this.marqueeState.baseSelection,
       rect,
-      nodes: this.store.nodes,
+      nodes: this.getGraphNodes(),
+      nodeIndexes: this.getVisibleNodeIndexes(),
       getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
@@ -1514,7 +1815,7 @@ export class GraphEditor {
     )
 
     for (const [index, view] of this.nodeViews) {
-      const [, , , [x, y]] = this.store.nodes[index]
+      const [x, y] = this.getNodePosition(index)
       const visible = intersectsRect(padded, new Rectangle(x, y, this.getNodeWidth(index), this.getNodeHeight(index)))
       view.container.visible = visible
     }
@@ -1589,10 +1890,11 @@ export class GraphEditor {
   ): [number, number] {
     return resolveNodeGroupMove({
       nodeIndexes,
+      candidateNodeIndexes: this.getVisibleNodeIndexes(),
       originPositions,
       deltaX,
       deltaY,
-      nodes: this.store.nodes,
+      nodes: this.getGraphNodes(),
       getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
@@ -1697,7 +1999,7 @@ export class GraphEditor {
     role: LinkRole,
   ): EdgeEndpoint {
     return getSlotAnchor({
-      nodes: this.store.nodes,
+      nodes: this.getGraphNodes(),
       nodeIndex,
       otherNodeIndex,
       linkIndex,
@@ -1847,43 +2149,268 @@ export class GraphEditor {
       if (dragLinkIndex === null && index === excludeNodeIndex) continue
       const node = this.store.nodes[index]
       if (!node) continue
-      const [, , , [nx, ny]] = node
+      const [nx, ny] = this.getNodePosition(index)
       const nh = this.getNodeHeight(index)
 
-      const target = findNodeSlotDragTarget({
-        nodeIndex: index,
-        nodeX: nx,
-        nodeY: ny,
-        nodeHeight: nh,
-        worldX,
-        worldY,
-        dragLinkIndex,
-        sideAssignments: this.getConnectorAssignments(index),
-        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
-      })
-      if (target) {
-        return target
+      const sideAssignments = this.getConnectorAssignments(index)
+
+      if (
+        worldX < nx - 24 ||
+        worldX > nx + NODE_WIDTH + 24 ||
+        worldY < ny - 24 ||
+        worldY > ny + nh + 24
+      ) {
+        continue
+      }
+
+      for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex += 1) {
+        const side = SIDE_ORDER[sideIndex]
+        const assignments = sideAssignments[side]
+        const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
+        const markerSize = getSlotMarkerSize(side, slotCount, nh)
+        const hitSize = getSlotHitSize(markerSize)
+        const grouped = groupConnectorAssignmentsBySlot(assignments)
+
+        for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
+          const slotAssignments = grouped.get(slotIndex) ?? []
+          const occupied = slotAssignments.some((assignment) => assignment.linkIndex !== dragLinkIndex)
+          if (occupied) {
+            continue
+          }
+
+          const point = getBorderSlotPosition(side, slotIndex, slotCount, nh)
+          const slotX = nx + point.x
+          const slotY = ny + point.y
+
+          if (
+            Math.abs(worldX - slotX) > hitSize / 2 ||
+            Math.abs(worldY - slotY) > hitSize / 2
+          ) {
+            continue
+          }
+
+          return {
+            nodeIndex: index,
+            side,
+            slotIndex,
+            x: slotX,
+            y: slotY,
+          }
+        }
       }
     }
 
     return null
   }
 
+  private getVisibleNodeIndexes() {
+    return this.sliceState?.visibleNodeIndexes ?? this.store.nodes.map((_, index) => index)
+  }
+
+  private getVisibleLinkIndexes() {
+    return this.sliceState?.visibleLinkIndexes ?? this.store.links.map((_, index) => index)
+  }
+
+  private getGraphNodes() {
+    if (!this.sliceState) {
+      return this.store.nodes
+    }
+
+    return this.store.nodes.map((node, index) => this.sliceState?.nodesByIndex.get(index)?.toTuple() ?? node)
+  }
+
+  private getOutgoingLinks() {
+    return this.sliceState?.outgoing ?? this.store.outgoing
+  }
+
+  private getIncomingLinks() {
+    return this.sliceState?.incoming ?? this.store.incoming
+  }
+
+  private getNodePosition(index: number): [number, number] {
+    if (this.sliceState) {
+      const sliceNode = this.sliceState.nodesByIndex.get(index)
+      if (sliceNode) {
+        return sliceNode.position
+      }
+    }
+
+    const node = this.store.nodes[index]
+    return node ? node[3] : [0, 0]
+  }
+
+  private setNodePosition(index: number, x: number, y: number) {
+    const node = this.store.nodes[index]
+    if (!node) {
+      return
+    }
+
+    if (!this.sliceState) {
+      this.store.moveNode(index, x, y)
+      return
+    }
+
+    this.sliceState.nodesByIndex.get(index)?.setPosition(x, y)
+  }
+
+  private getRouteNodes() {
+    const visibleNodeIndexes = this.getVisibleNodeIndexes()
+    const graphNodes = this.getGraphNodes()
+    return {
+      nodes: visibleNodeIndexes.map((nodeIndex) => graphNodes[nodeIndex]),
+      getNodeHeight: (index: number) => this.getNodeHeight(visibleNodeIndexes[index]),
+    }
+  }
+
+  private syncSliceState(reclusterAll = false) {
+    if (!this.sliceState) {
+      return false
+    }
+
+    const rootNodeIndexes = this.sliceState.rootNodeIndexes
+      .filter((nodeIndex) => !!this.store.nodes[nodeIndex])
+
+    if (!rootNodeIndexes.length) {
+      this.sliceState = null
+      return false
+    }
+
+    const nextSlice = buildSliceGraph({
+      rootNodeIndexes,
+      nodes: this.store.nodes,
+      links: this.store.links,
+      outgoing: this.store.outgoing,
+      incoming: this.store.incoming,
+    })
+
+    const previousNodes = this.sliceState.nodesByIndex
+    const nextNodesByIndex = new Map<number, GraphNode>()
+    for (const nodeIndex of nextSlice.visibleNodeIndexes) {
+      const previous = previousNodes.get(nodeIndex)
+      if (previous) {
+        nextNodesByIndex.set(nodeIndex, previous.clone())
+        continue
+      }
+      const node = this.store.nodes[nodeIndex]
+      if (node) {
+        nextNodesByIndex.set(nodeIndex, new GraphNode(nodeIndex, node))
+      }
+    }
+
+    const previousConnectors = this.sliceState.connectorsByIndex
+    const nextConnectorsByIndex = new Map<number, GraphLink>()
+    for (const linkIndex of nextSlice.visibleLinkIndexes) {
+      const previous = previousConnectors.get(linkIndex)
+      if (previous) {
+        nextConnectorsByIndex.set(linkIndex, previous.clone())
+        continue
+      }
+      const link = this.store.links[linkIndex]
+      if (link) {
+        nextConnectorsByIndex.set(linkIndex, new GraphLink(linkIndex, link))
+      }
+    }
+
+    if (reclusterAll) {
+      const layoutPositions = buildSlicePositions({
+        nodeIndexes: nextSlice.visibleNodeIndexes,
+        linkIndexes: nextSlice.visibleLinkIndexes,
+        nodes: this.getGraphNodes(),
+        links: this.store.links,
+        getNodeWidth: (index) => this.getNodeWidth(index),
+        getNodeHeight: (index) => this.getNodeHeight(index),
+      })
+
+      for (const [nodeIndex, position] of layoutPositions) {
+        nextNodesByIndex.get(nodeIndex)?.setPosition(position[0], position[1])
+      }
+    }
+
+    this.sliceState = {
+      ...nextSlice,
+      rootNodeIndexes,
+      nodesByIndex: nextNodesByIndex,
+      connectorsByIndex: nextConnectorsByIndex,
+      previousView: this.sliceState.previousView,
+    }
+
+    return true
+  }
+
+  private resetInteractionState() {
+    this.dragState = null
+    this.panState = null
+    this.marqueeState = null
+    this.slotDragState = null
+    this.dragPreview.clear()
+    this.marqueeOverlay.clear()
+    this.updateCanvasCursor()
+  }
+
+  private emitSliceChange() {
+    this.callbacks.onSliceChange?.({
+      active: this.sliceActive,
+      rootCount: this.sliceRootCount,
+      visibleCount: this.sliceVisibleNodeCount,
+    })
+  }
+
   getSelectedNodeSet() {
-    return getEffectiveSelectedNodeSet(this.selectedNodes, this.store.selectedNode)
+    const selection = getEffectiveSelectedNodeSet(this.selectedNodes, this.store.selectedNode)
+    if (!this.sliceState) {
+      return selection
+    }
+
+    return new Set([...selection].filter((nodeIndex) => this.sliceState?.visibleNodeSet.has(nodeIndex)))
+  }
+
+  getNodeLayoutSize(index: number) {
+    return {
+      width: this.getNodeWidth(index),
+      height: this.getNodeHeight(index),
+    }
   }
 
   private getConnectedNodesForSelection(selectedNodes: Set<number>) {
+    const outgoing = this.getOutgoingLinks()
+    const incoming = this.getIncomingLinks()
     return getConnectedNodesForSelection(
       selectedNodes,
-      (nodeIndex) => this.store.getConnectedNodeSet(nodeIndex),
+      (nodeIndex) => {
+        const connected = new Set<number>()
+        if (nodeIndex === null) {
+          return connected
+        }
+        connected.add(nodeIndex)
+        for (const linkIndex of outgoing[nodeIndex] ?? []) {
+          connected.add(this.store.links[linkIndex][2])
+        }
+        for (const linkIndex of incoming[nodeIndex] ?? []) {
+          connected.add(this.store.links[linkIndex][0])
+        }
+        return connected
+      },
     )
   }
 
   private getConnectedLinksForSelection(selectedNodes: Set<number>) {
+    const outgoing = this.getOutgoingLinks()
+    const incoming = this.getIncomingLinks()
     return getConnectedLinksForSelection(
       selectedNodes,
-      (nodeIndex) => this.store.getConnectedLinkSet(nodeIndex),
+      (nodeIndex) => {
+        const connected = new Set<number>()
+        if (nodeIndex === null) {
+          return connected
+        }
+        for (const linkIndex of outgoing[nodeIndex] ?? []) {
+          connected.add(linkIndex)
+        }
+        for (const linkIndex of incoming[nodeIndex] ?? []) {
+          connected.add(linkIndex)
+        }
+        return connected
+      },
     )
   }
 
@@ -1949,10 +2476,10 @@ export class GraphEditor {
     }
     const resolved = buildConnectorAssignments({
       nodeIndex,
-      nodes: this.store.nodes,
+      nodes: this.getGraphNodes(),
       links: this.store.links,
-      outgoing: this.store.outgoing,
-      incoming: this.store.incoming,
+      outgoing: this.getOutgoingLinks(),
+      incoming: this.getIncomingLinks(),
       slotConfig: this.store.slotConfig,
       nodeWidth: NODE_WIDTH,
       getNodeHeight: (index) => this.getNodeHeight(index),
@@ -1968,11 +2495,11 @@ export class GraphEditor {
   private invalidateConnectorAssignments(nodeIndex: number) {
     this.connectorAssignments.delete(nodeIndex)
 
-    for (const linkIndex of this.store.outgoing[nodeIndex] ?? []) {
+    for (const linkIndex of this.getOutgoingLinks()[nodeIndex] ?? []) {
       const [, , otherNodeIndex] = this.store.links[linkIndex]
       this.connectorAssignments.delete(otherNodeIndex)
     }
-    for (const linkIndex of this.store.incoming[nodeIndex] ?? []) {
+    for (const linkIndex of this.getIncomingLinks()[nodeIndex] ?? []) {
       const [otherNodeIndex] = this.store.links[linkIndex]
       this.connectorAssignments.delete(otherNodeIndex)
     }

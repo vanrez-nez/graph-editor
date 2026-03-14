@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
-import { GraphStore, NODE_MAX_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
+import { GraphStore, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import { createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
@@ -224,35 +224,73 @@ export const useGraphStore = defineStore('graph', () => {
     notify()
   }
 
-  function applyLayout(algorithmId: GraphLayoutAlgorithmId, editor: GraphEditor) {
+  function applyLayout(
+    algorithmId: GraphLayoutAlgorithmId,
+    editor: GraphEditor,
+    selectedNodeIndexes?: Iterable<number>,
+  ) {
     const s = graphStoreInstance.value
-    if (s.nodes.length === 0) {
+    const targetNodeIndexes = Array.from(
+      new Set(
+        selectedNodeIndexes
+          ? [...selectedNodeIndexes].filter((nodeIndex) => nodeIndex >= 0 && nodeIndex < s.nodes.length)
+          : s.nodes.map((_, index) => index),
+      ),
+    ).sort((left, right) => left - right)
+
+    if (targetNodeIndexes.length === 0) {
       return
     }
 
     snapshot()
     clearSnapshotField()
 
+    const globalToLocal = new Map<number, number>()
+    targetNodeIndexes.forEach((nodeIndex, localIndex) => {
+      globalToLocal.set(nodeIndex, localIndex)
+    })
+
     const positions = runGraphLayoutAlgorithm(algorithmId, {
-      nodes: s.nodes.map(([, , , [x, y]], index) => ({
-        index,
-        x,
-        y,
-        width: NODE_WIDTH,
-        height: NODE_MAX_HEIGHT,
-      })),
-      links: s.links.map(([from, , to]) => ({ from, to })),
+      nodes: targetNodeIndexes.map((nodeIndex, localIndex) => {
+        const [, , , [x, y]] = s.nodes[nodeIndex]
+        const size = editor.getNodeLayoutSize(nodeIndex)
+        return {
+          index: localIndex,
+          x,
+          y,
+          width: size.width,
+          height: size.height,
+        }
+      }),
+      links: s.links.flatMap(([from, , to]) => {
+        const localFrom = globalToLocal.get(from)
+        const localTo = globalToLocal.get(to)
+        if (localFrom === undefined || localTo === undefined) {
+          return []
+        }
+
+        return [{
+          from: localFrom,
+          to: localTo,
+        }]
+      }),
       gapX: 140,
       gapY: 80,
       clusterGapX: 240,
       clusterGapY: 200,
     })
 
-    for (const [index, [x, y]] of positions) {
-      s.moveNode(index, x, y)
+    for (const [localIndex, [x, y]] of positions) {
+      const nodeIndex = targetNodeIndexes[localIndex]
+      if (nodeIndex === undefined) {
+        continue
+      }
+
+      s.moveNode(nodeIndex, x, y)
     }
 
     editor.rebuild()
+    editor.fitToNodes(targetNodeIndexes)
     notify()
   }
 

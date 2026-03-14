@@ -15,6 +15,110 @@ export type GraphLinkTuple = [from: number, rel: number, to: number, endpoints?:
 export type ReadableLinkTuple = [from: string, rel: string, to: string, endpoints?: LinkEndpointTuple | null]
 export type GraphRelationTuple = [label: string, color: string]
 
+export class GraphNode {
+  readonly index: number
+  readonly originalId: string
+  readonly originalTitle: string
+  readonly originalDescription: string
+  readonly originalPosition: [number, number]
+
+  id: string
+  title: string
+  description: string
+  position: [number, number]
+
+  constructor(index: number, tuple: GraphNodeTuple) {
+    this.index = index
+    this.originalId = tuple[0]
+    this.originalTitle = tuple[1]
+    this.originalDescription = tuple[2]
+    this.originalPosition = [...tuple[3]]
+    this.id = tuple[0]
+    this.title = tuple[1]
+    this.description = tuple[2]
+    this.position = [...tuple[3]]
+  }
+
+  clone() {
+    const clone = new GraphNode(this.index, this.toTuple())
+    clone.position = [...this.position]
+    return clone
+  }
+
+  setPosition(x: number, y: number) {
+    this.position = [x, y]
+  }
+
+  patch(patch: NodePatch) {
+    if (patch.id !== undefined) {
+      this.id = patch.id
+    }
+    if (patch.title !== undefined) {
+      this.title = patch.title
+    }
+    if (patch.description !== undefined) {
+      this.description = patch.description
+    }
+  }
+
+  hasContentChanges() {
+    return (
+      this.id !== this.originalId ||
+      this.title !== this.originalTitle ||
+      this.description !== this.originalDescription
+    )
+  }
+
+  applyContentToStore(store: GraphStore) {
+    if (!this.hasContentChanges()) {
+      return false
+    }
+
+    store.updateNode(this.index, {
+      id: this.id,
+      title: this.title,
+      description: this.description,
+    })
+    return true
+  }
+
+  toTuple(): GraphNodeTuple {
+    return [this.id, this.title, this.description, [...this.position]]
+  }
+}
+
+export class GraphLink {
+  readonly index: number
+  readonly original: GraphLinkTuple
+
+  from: number
+  rel: number
+  to: number
+  endpoints: LinkEndpointPreferences
+
+  constructor(index: number, tuple: GraphLinkTuple) {
+    this.index = index
+    this.original = tuple[3]
+      ? [tuple[0], tuple[1], tuple[2], structuredClone(tuple[3])]
+      : [tuple[0], tuple[1], tuple[2]]
+    this.from = tuple[0]
+    this.rel = tuple[1]
+    this.to = tuple[2]
+    this.endpoints = deserializeLinkEndpoints(tuple[3])
+  }
+
+  clone() {
+    return new GraphLink(this.index, this.toTuple())
+  }
+
+  toTuple(): GraphLinkTuple {
+    const serialized = serializeLinkEndpoints(this.endpoints)
+    return serialized
+      ? [this.from, this.rel, this.to, serialized]
+      : [this.from, this.rel, this.to]
+  }
+}
+
 const DEFAULT_RELATION_COLORS = [
   '#5aa9ff',
   '#ff9f6e',

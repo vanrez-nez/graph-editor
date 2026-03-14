@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, type Ref } from 'vue'
-import { createElement, Trash2 } from 'lucide'
+import { createElement, Layers2, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
 import { ContextMenu, type ContextMenuItem } from './ui'
 import type { GraphEditor } from '../graph/editor'
@@ -18,10 +18,18 @@ const emit = defineEmits<{
 
 const graph = useGraphStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
+const sliceIconHtml = createElement(Layers2).outerHTML
 const trashIconHtml = createElement(Trash2).outerHTML
 
 function closeMenu() {
   emit('update:open', false)
+}
+
+function openSlice() {
+  if (editor.value && props.nodeIndex !== null) {
+    editor.value.openSlice([props.nodeIndex])
+  }
+  closeMenu()
 }
 
 function removeNode() {
@@ -32,6 +40,17 @@ function removeNode() {
 }
 
 const items = computed<ContextMenuItem[]>(() => [
+  {
+    id: 'open-slice',
+    label: 'Open Slice',
+    iconHtml: sliceIconHtml,
+    disabled: props.nodeIndex === null,
+    onSelect: openSlice,
+  },
+  {
+    id: 'node-menu-separator',
+    kind: 'separator',
+  },
   {
     id: 'delete-node',
     label: 'Delete Node',

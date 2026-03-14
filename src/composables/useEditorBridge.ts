@@ -15,11 +15,26 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   const nodeMenuX = ref(0)
   const nodeMenuY = ref(0)
   const nodeMenuNodeIndex = ref<number | null>(null)
+  const sliceActive = ref(false)
+  const sliceRootCount = ref(0)
+  const sliceVisibleCount = ref(0)
   let app: Application | null = null
 
   function closeNodeMenu() {
     nodeMenuOpen.value = false
     nodeMenuNodeIndex.value = null
+  }
+
+  function closeSlice() {
+    if (!editor.value) {
+      return
+    }
+
+    const changed = editor.value.closeSlice()
+    if (changed) {
+      graphStore.notify()
+      updateGraphSummary()
+    }
   }
 
   function updateSelectionStatus(ed: GraphEditor) {
@@ -169,6 +184,12 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
         graphStore.notify()
         updateGraphSummary()
       },
+      onSliceChange: ({ active, rootCount, visibleCount }) => {
+        closeNodeMenu()
+        sliceActive.value = active
+        sliceRootCount.value = rootCount
+        sliceVisibleCount.value = visibleCount
+      },
       onNodeContextMenu: ({ nodeIndex, clientX, clientY }) => {
         nodeMenuNodeIndex.value = nodeIndex
         nodeMenuX.value = clientX
@@ -194,10 +215,17 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   }
 
   onBeforeUnmount(() => {
+    if (editor.value) {
+      editor.value.destroy()
+      editor.value = null
+    }
     if (app) {
       app.destroy(true)
       app = null
     }
+    sliceActive.value = false
+    sliceRootCount.value = 0
+    sliceVisibleCount.value = 0
   })
 
   return {
@@ -209,5 +237,9 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     nodeMenuY,
     nodeMenuNodeIndex,
     closeNodeMenu,
+    closeSlice,
+    sliceActive,
+    sliceRootCount,
+    sliceVisibleCount,
   }
 }

@@ -10,6 +10,7 @@ import EditWidget from './components/EditWidget.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import ContainerPanel from './components/ContainerPanel.vue'
 import NodeMenu from './components/NodeMenu.vue'
+import SliceBar from './components/SliceBar.vue'
 import StatusBar from './components/StatusBar.vue'
 import DocumentModal from './components/DocumentModal.vue'
 import RelationTypesModal from './components/RelationTypesModal.vue'
@@ -31,6 +32,10 @@ const {
   nodeMenuY,
   nodeMenuNodeIndex,
   closeNodeMenu,
+  closeSlice,
+  sliceActive,
+  sliceRootCount,
+  sliceVisibleCount,
 } = useEditorBridge(canvasHost)
 
 provide('editor', editor)
@@ -79,6 +84,12 @@ function onFileChange() {
       <EditWidget />
       <ViewWidget />
       <div class="canvas-host" ref="canvasHost"></div>
+      <SliceBar
+        v-if="sliceActive"
+        :root-count="sliceRootCount"
+        :visible-count="sliceVisibleCount"
+        @close="closeSlice"
+      />
       <NodeMenu
         :open="nodeMenuOpen"
         :x="nodeMenuX"

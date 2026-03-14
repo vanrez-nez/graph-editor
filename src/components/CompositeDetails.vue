@@ -10,18 +10,36 @@ const editor = inject<Ref<GraphEditor | null>>('editor')!
 const selectedLayoutId = ref<GraphLayoutAlgorithmId>('layered')
 
 const selectedLayout = computed(() => getGraphLayoutAlgorithm(selectedLayoutId.value))
-const hasNodes = computed(() => graph.graphStoreInstance.nodes.length > 0)
+const hasSelection = computed(() => (editor.value?.getSelectedNodeSet().size ?? 0) > 1)
 
 function applyLayout() {
   if (!editor.value) {
     return
   }
-  graph.applyLayout(selectedLayoutId.value, editor.value)
+
+  if (editor.value.sliceActive) {
+    editor.value.applySliceLayout(selectedLayoutId.value, editor.value.getSelectedNodeSet())
+    return
+  }
+
+  graph.applyLayout(selectedLayoutId.value, editor.value, editor.value.getSelectedNodeSet())
+}
+
+function openSlice() {
+  if (!editor.value) {
+    return
+  }
+
+  editor.value.openSlice([...editor.value.getSelectedNodeSet()])
 }
 </script>
 
 <template>
   <section class="panel">
+    <h2>Slice</h2>
+    <p class="layout-description">Focus the current selection and its direct connections in an isolated preview.</p>
+    <BaseButton :disabled="!editor" @click="openSlice">Open Slice</BaseButton>
+    <div class="menu-divider"></div>
     <h2>Layout</h2>
     <div class="field">
       <label for="layout-algorithm">Algorithm</label>
@@ -32,7 +50,7 @@ function applyLayout() {
       </BaseSelect>
     </div>
     <p class="layout-description">{{ selectedLayout.description }}</p>
-    <BaseButton :disabled="!hasNodes" @click="applyLayout">Apply</BaseButton>
+    <BaseButton :disabled="!hasSelection" @click="applyLayout">Apply</BaseButton>
   </section>
 </template>
 

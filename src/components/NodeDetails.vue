@@ -12,11 +12,15 @@ const editor = inject<Ref<GraphEditor | null>>('editor')!
 const { selectedNodeIndex } = storeToRefs(graph)
 
 const nodeIndex = computed(() => selectedNodeIndex.value!)
-const node = computed(() => graph.graphStoreInstance.nodes[nodeIndex.value])
+const node = computed(() => editor.value?.getNodeData(nodeIndex.value) ?? graph.graphStoreInstance.nodes[nodeIndex.value])
 const trashHtml = createElement(Trash2).outerHTML
 
 function removeNode() {
   if (editor.value) graph.removeNode(editor.value)
+}
+
+function openSlice() {
+  editor.value?.openSlice([nodeIndex.value])
 }
 
 const nodeId = computed({
@@ -25,6 +29,10 @@ const nodeId = computed({
     const trimmed = val.trim()
     if (!trimmed || graph.graphStoreInstance.hasNodeId(trimmed, nodeIndex.value)) return
     graph.snapshotField('node-id')
+    if (editor.value?.sliceActive) {
+      editor.value.updateSliceNodeDraft(nodeIndex.value, { id: trimmed })
+      return
+    }
     graph.updateNode(nodeIndex.value, { id: trimmed }, editor.value ?? undefined)
   },
 })
@@ -33,6 +41,10 @@ const nodeTitle = computed({
   get: () => node.value?.[1] ?? '',
   set: (val: string) => {
     graph.snapshotField('title')
+    if (editor.value?.sliceActive) {
+      editor.value.updateSliceNodeDraft(nodeIndex.value, { title: val })
+      return
+    }
     graph.updateNode(nodeIndex.value, { title: val }, editor.value ?? undefined)
   },
 })
@@ -41,6 +53,10 @@ const nodeDescription = computed({
   get: () => node.value?.[2] ?? '',
   set: (val: string) => {
     graph.snapshotField('description')
+    if (editor.value?.sliceActive) {
+      editor.value.updateSliceNodeDraft(nodeIndex.value, { description: val })
+      return
+    }
     graph.updateNode(nodeIndex.value, { description: val }, editor.value ?? undefined)
   },
 })
@@ -80,6 +96,8 @@ const activeLinks = computed(() =>
         placeholder="Add a node description…"
       />
     </div>
+    <div class="menu-divider"></div>
+    <BaseButton @click="openSlice">Open Slice</BaseButton>
     <div class="menu-divider"></div>
     <BaseTabs v-model="activeConnectionTab" :tabs="connectionTabs" />
     <div class="list-section">
