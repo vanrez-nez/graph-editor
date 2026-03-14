@@ -2,7 +2,8 @@ import { Application } from 'pixi.js'
 import { addFpsDisplay } from './components/fps'
 import { createMenu } from './components/menu'
 import { createSidebar } from './components/sidebar'
-import { createFloatingPanel } from './components/floating-panel'
+import { createContainerPanel } from './components/container-panel'
+import { createDocumentDetails } from './components/document-details'
 import { createNodeDetails } from './components/node-details'
 import { createConnectionDetails } from './components/connection-details'
 import { createElement, Trash2 } from 'lucide'
@@ -10,17 +11,13 @@ import { GraphEditor } from './graph/editor'
 import { GraphStore, normalizeGraphData } from './graph/model'
 import { UndoManager } from './graph/undo'
 import { createSampleGraph } from './graph/sample'
+import { debounce } from './utils'
 import './style.css'
 
 const root = document.getElementById('app')!
 root.innerHTML = `
   <div class="app-shell">
     <section class="canvas-shell">
-      <div class="zoom-controls">
-        <button data-action="zoom-out">−</button>
-        <button data-action="fit">Fit</button>
-        <button data-action="zoom-in">+</button>
-      </div>
       <div class="canvas-host" data-canvas-host></div>
       <input data-field="file-input" type="file" accept="application/json,.json" hidden />
     </section>
@@ -34,10 +31,12 @@ appShell.appendChild(createSidebar())
 const canvasShell = mustQuery<HTMLElement>(root, '.canvas-shell')
 canvasShell.prepend(createMenu())
 
-const floatingPanel = createFloatingPanel()
+const containerPanel = createContainerPanel()
+const containerContent = mustQuery<HTMLElement>(containerPanel, '.container-panel-content')
 const nodeDetailsEl = createNodeDetails()
 const connectionDetailsEl = createConnectionDetails()
-canvasShell.appendChild(floatingPanel)
+const documentDetailsEl = createDocumentDetails()
+appShell.appendChild(containerPanel)
 
 const sidebar = mustQuery<HTMLElement>(root, '.sidebar')
 const sidebarBackdrop = mustQuery<HTMLElement>(root, '[data-field="sidebar-backdrop"]')
@@ -122,17 +121,20 @@ const snapSize = mustQuery<HTMLInputElement>(root, '[data-field="snap-size"]')
 const nodeIdInput = mustQuery<HTMLInputElement>(nodeDetailsEl, '[data-field="node-id"]')
 const nodeTitleInput = mustQuery<HTMLInputElement>(nodeDetailsEl, '[data-field="node-title"]')
 const nodeDescriptionInput = mustQuery<HTMLTextAreaElement>(nodeDetailsEl, '[data-field="node-description"]')
-const targetNodeSelect = mustQuery<HTMLSelectElement>(nodeDetailsEl, '[data-field="target-node"]')
-const relationTypeSelect = mustQuery<HTMLSelectElement>(nodeDetailsEl, '[data-field="relation-type"]')
-const newRelationInput = mustQuery<HTMLInputElement>(nodeDetailsEl, '[data-field="new-relation"]')
 const outgoingList = mustQuery<HTMLDivElement>(nodeDetailsEl, '[data-field="outgoing-list"]')
 const incomingList = mustQuery<HTMLDivElement>(nodeDetailsEl, '[data-field="incoming-list"]')
-const addLinkButton = mustQuery<HTMLButtonElement>(nodeDetailsEl, '[data-action="add-link"]')
 
 // Connection details inputs (inside connectionDetailsEl)
 const selectionRelationInput = mustQuery<HTMLInputElement>(connectionDetailsEl, '[data-field="selection-relation"]')
-const selectionConnectionInput = mustQuery<HTMLInputElement>(connectionDetailsEl, '[data-field="selection-connection"]')
+const relationDatalist = mustQuery<HTMLDataListElement>(connectionDetailsEl, '[data-field="relation-datalist"]')
+const connectionChainDisplay = mustQuery<HTMLDivElement>(connectionDetailsEl, '[data-field="connection-chain"]')
 const removeLinkButton = mustQuery<HTMLButtonElement>(connectionDetailsEl, '[data-action="remove-link"]')
+const backToNodeButton = mustQuery<HTMLButtonElement>(connectionDetailsEl, '[data-action="back-to-node"]')
+let connectionSourceNode: number | null = null
+
+// Document details inputs (inside documentDetailsEl)
+const docNameInput = mustQuery<HTMLInputElement>(documentDetailsEl, '[data-field="doc-name"]')
+const docDescriptionInput = mustQuery<HTMLTextAreaElement>(documentDetailsEl, '[data-field="doc-description"]')
 
 mustQuery<HTMLButtonElement>(root, '[data-action="sidebar-close"]').addEventListener('click', () => {
   setSidebarOpen(false)
@@ -161,15 +163,24 @@ mustQuery<HTMLButtonElement>(root, '[data-action="sample"]').addEventListener('c
   syncFormFromStore()
 })
 
-mustQuery<HTMLButtonElement>(root, '[data-action="zoom-in"]').addEventListener('click', () => {
+// Collapse toggle
+mustQuery<HTMLButtonElement>(containerPanel, '[data-action="toggle-panel"]').addEventListener('click', () => {
+  const collapsed = containerPanel.classList.toggle('collapsed')
+  const toggle = mustQuery<HTMLButtonElement>(containerPanel, '[data-action="toggle-panel"]')
+  toggle.textContent = collapsed ? '\u2039' : '\u203A'
+  setTimeout(() => app.resize(), 260)
+})
+
+// Zoom buttons — scoped to documentDetailsEl
+mustQuery<HTMLButtonElement>(documentDetailsEl, '[data-action="zoom-in"]').addEventListener('click', () => {
   editor.zoomIn()
 })
 
-mustQuery<HTMLButtonElement>(root, '[data-action="zoom-out"]').addEventListener('click', () => {
+mustQuery<HTMLButtonElement>(documentDetailsEl, '[data-action="zoom-out"]').addEventListener('click', () => {
   editor.zoomOut()
 })
 
-mustQuery<HTMLButtonElement>(root, '[data-action="fit"]').addEventListener('click', () => {
+mustQuery<HTMLButtonElement>(documentDetailsEl, '[data-action="fit"]').addEventListener('click', () => {
   editor.fitToGraph()
 })
 
@@ -179,6 +190,24 @@ snapToggle.addEventListener('change', () => {
 
 snapSize.addEventListener('change', () => {
   store.setSnap(snapToggle.checked, Number(snapSize.value))
+})
+
+nodeIdInput.addEventListener('input', () => {
+  const index = store.selectedNode
+  if (index === null) {
+    return
+  }
+  const value = nodeIdInput.value.trim()
+  if (!value || store.hasNodeId(value, index)) {
+    nodeIdInput.classList.add('invalid')
+    return
+  }
+  nodeIdInput.classList.remove('invalid')
+  if (lastSnapshotField !== 'node-id') {
+    undoManager.snapshot(store.data)
+    lastSnapshotField = 'node-id'
+  }
+  store.updateNode(index, { id: value })
 })
 
 nodeTitleInput.addEventListener('input', () => {
@@ -192,7 +221,6 @@ nodeTitleInput.addEventListener('input', () => {
   }
   store.updateNode(index, { title: nodeTitleInput.value })
   editor.refreshNode(index)
-  refreshNodeOptions()
 })
 
 nodeDescriptionInput.addEventListener('input', () => {
@@ -208,32 +236,49 @@ nodeDescriptionInput.addEventListener('input', () => {
   editor.refreshNode(index)
 })
 
-addLinkButton.addEventListener('click', () => {
-  const sourceIndex = store.selectedNode
-  if (sourceIndex === null) {
+docNameInput.addEventListener('input', () => {
+  if (lastSnapshotField !== 'doc-name') {
+    undoManager.snapshot(store.data)
+    lastSnapshotField = 'doc-name'
+  }
+  store.name = docNameInput.value
+})
+
+docDescriptionInput.addEventListener('input', () => {
+  if (lastSnapshotField !== 'doc-description') {
+    undoManager.snapshot(store.data)
+    lastSnapshotField = 'doc-description'
+  }
+  store.description = docDescriptionInput.value
+})
+
+selectionRelationInput.addEventListener('input', () => {
+  const linkIndex = store.selectedLink
+  if (linkIndex === null) {
     return
   }
-
-  if (!targetNodeSelect.value) {
+  const value = selectionRelationInput.value.trim()
+  if (!value) {
+    selectionRelationInput.classList.add('invalid')
     return
   }
-
-  const targetIndex = Number(targetNodeSelect.value)
-  const newRelation = newRelationInput.value.trim()
-  const selectedRelation = relationTypeSelect.value
-  if (!newRelation && !selectedRelation) {
-    window.alert('Select or create a relation type first.')
-    return
+  selectionRelationInput.classList.remove('invalid')
+  if (lastSnapshotField !== 'relation') {
+    undoManager.snapshot(store.data)
+    lastSnapshotField = 'relation'
   }
-  const relationIndex = newRelation
-    ? store.ensureRelationType(newRelation)
-    : Number(selectedRelation)
-
-  undoManager.snapshot(store.data)
-  store.addLink(sourceIndex, relationIndex, targetIndex)
-  newRelationInput.value = ''
+  const relIndex = store.ensureRelationType(value)
+  store.links[linkIndex][1] = relIndex
   editor.rebuildEdges()
-  syncFormFromStore()
+  refreshConnectionChain(linkIndex)
+})
+
+backToNodeButton.addEventListener('click', () => {
+  if (connectionSourceNode !== null && connectionSourceNode < store.nodes.length) {
+    store.setNodeSelection(connectionSourceNode)
+    editor.refreshHighlights()
+    syncFormFromStore()
+  }
 })
 
 removeLinkButton.addEventListener('click', () => {
@@ -279,24 +324,32 @@ function syncFormFromStore() {
   const linkIndex = store.selectedLink
 
   if (linkIndex !== null) {
-    // Link selected — show connection details
-    swapPanelContent(connectionDetailsEl)
-    floatingPanel.classList.add('visible')
+    showPanelSection(connectionDetailsEl)
+    backToNodeButton.hidden = connectionSourceNode === null
     refreshConnectionDetails(linkIndex)
   } else if (nodeIndex !== null) {
-    // Node selected — show node details
-    swapPanelContent(nodeDetailsEl)
-    floatingPanel.classList.add('visible')
-    refreshNodeOptions()
-    refreshRelationOptions()
+    connectionSourceNode = null
+    showPanelSection(nodeDetailsEl)
     refreshSelectedNodeForm(nodeIndex)
     refreshLinkLists(nodeIndex)
   } else {
-    // Nothing selected — hide panel
-    floatingPanel.classList.remove('visible')
+    showPanelSection(documentDetailsEl)
+    refreshDocumentForm()
   }
 
   refreshStatusBar()
+}
+
+function showPanelSection(section: HTMLElement) {
+  if (containerContent.firstChild !== section) {
+    containerContent.innerHTML = ''
+    containerContent.appendChild(section)
+  }
+}
+
+function refreshDocumentForm() {
+  docNameInput.value = store.name
+  docDescriptionInput.value = store.description
 }
 
 function refreshStatusBar() {
@@ -324,17 +377,62 @@ function refreshStatusBar() {
   statusBar.textContent = `${store.nodes.length} nodes  ·  ${store.links.length} connections`
 }
 
-function swapPanelContent(content: HTMLElement) {
-  if (floatingPanel.firstChild !== content) {
-    floatingPanel.innerHTML = ''
-    floatingPanel.appendChild(content)
+function refreshConnectionDetails(linkIndex: number) {
+  const [, rel] = store.links[linkIndex]
+  selectionRelationInput.value = store.getRelationLabel(rel)
+  selectionRelationInput.classList.remove('invalid')
+  refreshRelationDatalist()
+  refreshConnectionChain(linkIndex)
+}
+
+function refreshRelationDatalist() {
+  relationDatalist.innerHTML = ''
+  for (const [label] of store.relationTypes) {
+    const option = document.createElement('option')
+    option.value = label
+    relationDatalist.appendChild(option)
   }
 }
 
-function refreshConnectionDetails(linkIndex: number) {
+function refreshConnectionChain(linkIndex: number) {
   const [from, rel, to] = store.links[linkIndex]
-  selectionRelationInput.value = store.getRelationLabel(rel)
-  selectionConnectionInput.value = `${store.nodes[from][1]} → ${store.nodes[to][1]}`
+  const fromNode = store.nodes[from]
+  const toNode = store.nodes[to]
+  const relationLabel = store.getRelationLabel(rel)
+  const relationColor = store.getRelationColor(rel)
+
+  connectionChainDisplay.innerHTML = ''
+
+  const row = document.createElement('div')
+  row.className = 'link-row'
+
+  const chain = document.createElement('div')
+  chain.className = 'link-chain'
+
+  const fromBox = document.createElement('span')
+  fromBox.className = 'link-box link-box--entity'
+  fromBox.textContent = fromNode[0]
+
+  const wire1 = document.createElement('span')
+  wire1.className = 'link-wire'
+
+  const relBox = document.createElement('span')
+  relBox.className = 'link-box link-box--rel link-box--slotted'
+  relBox.style.color = relationColor
+  relBox.style.setProperty('--slot-color', relationColor)
+  relBox.style.borderColor = relationColor + '55'
+  relBox.textContent = relationLabel
+
+  const wire2 = document.createElement('span')
+  wire2.className = 'link-wire'
+
+  const toBox = document.createElement('span')
+  toBox.className = 'link-box link-box--entity link-box--slotted'
+  toBox.textContent = toNode[0]
+
+  chain.append(fromBox, wire1, relBox, wire2, toBox)
+  row.appendChild(chain)
+  connectionChainDisplay.appendChild(row)
 }
 
 function refreshSelectedNodeForm(nodeIndex: number) {
@@ -342,52 +440,6 @@ function refreshSelectedNodeForm(nodeIndex: number) {
   nodeIdInput.value = id
   nodeTitleInput.value = title
   nodeDescriptionInput.value = description
-}
-
-function refreshNodeOptions() {
-  const selected = store.selectedNode
-  const previousValue = targetNodeSelect.value
-
-  targetNodeSelect.innerHTML = ''
-  store.nodes.forEach(([id, title], index) => {
-    if (index === selected) {
-      return
-    }
-
-    const option = document.createElement('option')
-    option.value = String(index)
-    option.textContent = `${title} (${id})`
-    targetNodeSelect.appendChild(option)
-  })
-
-  if (targetNodeSelect.options.length === 0) {
-    const option = document.createElement('option')
-    option.value = ''
-    option.textContent = 'No target available'
-    targetNodeSelect.appendChild(option)
-  }
-
-  targetNodeSelect.value =
-    targetNodeSelect.querySelector(`option[value="${previousValue}"]`)?.getAttribute('value') ??
-    targetNodeSelect.options[0]?.value ??
-    ''
-}
-
-function refreshRelationOptions() {
-  const previousValue = relationTypeSelect.value
-  relationTypeSelect.innerHTML = ''
-
-  store.relationTypes.forEach(([relation], index) => {
-    const option = document.createElement('option')
-    option.value = String(index)
-    option.textContent = `${index}: ${relation}`
-    relationTypeSelect.appendChild(option)
-  })
-
-  relationTypeSelect.value =
-    relationTypeSelect.querySelector(`option[value="${previousValue}"]`)?.getAttribute('value') ??
-    relationTypeSelect.options[0]?.value ??
-    ''
 }
 
 function refreshLinkLists(nodeIndex: number) {
@@ -409,29 +461,76 @@ function renderLinkList(container: HTMLDivElement, linkIndexes: number[], direct
     const [from, rel, to] = store.links[linkIndex]
     const fromNode = store.nodes[from]
     const toNode = store.nodes[to]
-    const relation = store.getRelationLabel(rel)
+    const relationLabel = store.getRelationLabel(rel)
+    const relationColor = store.getRelationColor(rel)
 
     const row = document.createElement('div')
     row.className = 'link-row'
 
-    const label = document.createElement('div')
-    label.className = 'link-label'
-    label.textContent =
-      direction === 'outgoing'
-        ? `${fromNode[1]} - ${relation} -> ${toNode[1]}`
-        : `${fromNode[1]} - ${relation} -> ${toNode[1]}`
+    const chain = document.createElement('div')
+    chain.className = 'link-chain'
+
+    const otherId = direction === 'outgoing' ? toNode[0] : fromNode[0]
+
+    const selfBox = document.createElement('span')
+    selfBox.className = 'link-box link-box--self'
+    selfBox.textContent = 'this'
+
+    const wire1 = document.createElement('span')
+    wire1.className = 'link-wire'
+
+    const relBox = document.createElement('span')
+    relBox.className = 'link-box link-box--rel'
+    relBox.style.color = relationColor
+    relBox.style.setProperty('--slot-color', relationColor)
+    relBox.style.borderColor = relationColor + '55'
+    relBox.textContent = relationLabel
+
+    const wire2 = document.createElement('span')
+    wire2.className = 'link-wire'
+
+    const otherBox = document.createElement('span')
+    otherBox.className = 'link-box link-box--entity'
+    otherBox.textContent = otherId
+
+    if (direction === 'outgoing') {
+      // [this]---●[relation]---●[entity]
+      relBox.classList.add('link-box--slotted')
+      otherBox.classList.add('link-box--slotted')
+      chain.append(selfBox, wire1, relBox, wire2, otherBox)
+    } else {
+      // [entity]---●[relation]---●[this]
+      relBox.classList.add('link-box--slotted')
+      selfBox.classList.add('link-box--slotted')
+      chain.append(otherBox, wire1, relBox, wire2, selfBox)
+    }
 
     const remove = document.createElement('button')
     remove.className = 'remove-btn'
     remove.appendChild(createElement(Trash2))
-    remove.addEventListener('click', () => {
+    remove.addEventListener('click', (e) => {
+      e.stopPropagation()
       undoManager.snapshot(store.data)
       store.removeLink(linkIndex)
       editor.rebuildEdges()
       syncFormFromStore()
     })
 
-    row.appendChild(label)
+    const debouncedHover = debounce(() => editor.setHoveredLink(linkIndex), 100)
+    row.addEventListener('mouseenter', () => debouncedHover())
+    row.addEventListener('mouseleave', () => {
+      debouncedHover.cancel()
+      editor.setHoveredLink(null)
+    })
+    row.addEventListener('click', () => {
+      connectionSourceNode = store.selectedNode
+      store.setLinkSelection(linkIndex)
+      editor.refreshHighlights()
+      syncFormFromStore()
+    })
+    row.style.cursor = 'pointer'
+
+    row.appendChild(chain)
     row.appendChild(remove)
     fragment.appendChild(row)
   }
@@ -446,7 +545,8 @@ function downloadGraphJson(currentStore: GraphStore) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = 'graph.json'
+  const filename = currentStore.name.trim()
+  anchor.download = filename ? `${filename}.json` : 'graph.json'
   anchor.click()
   URL.revokeObjectURL(url)
 }

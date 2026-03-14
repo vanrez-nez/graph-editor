@@ -1,6 +1,8 @@
 :root {
   /* ── Typography ── */
   --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
+  --font-size-form:  0.92rem;
+  --font-size-label: 0.85rem;
 
   /* ── Base colors ── */
   --color-bg:          #04070b;
@@ -51,7 +53,7 @@
 
   /* ── Layout ── */
   --sidebar-width:        360px;
-  --floating-panel-width: 340px;
+  --container-panel-width: 340px;
 
   /* ── Transitions ── */
   --transition-fast:   0.2s ease;

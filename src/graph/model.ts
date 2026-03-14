@@ -17,6 +17,8 @@ const DEFAULT_RELATION_COLORS = [
 ]
 
 export interface GraphConfig {
+  name?: string
+  desc?: string
   snap?: number
   snapOn?: boolean
   sl?: [top: number, right: number, bottom: number, left: number]
@@ -40,6 +42,7 @@ export interface ReadableGraphData {
 }
 
 export interface NodePatch {
+  id?: string
   title?: string
   description?: string
 }
@@ -121,6 +124,12 @@ export class GraphStore {
     return this.data.cfg?.sl ?? [2, 4, 2, 4]
   }
 
+  get name(): string { return this.data.cfg?.name ?? '' }
+  set name(v: string) { this.data.cfg = { ...(this.data.cfg ?? {}), name: v } }
+
+  get description(): string { return this.data.cfg?.desc ?? '' }
+  set description(v: string) { this.data.cfg = { ...(this.data.cfg ?? {}), desc: v } }
+
   get inputConnectorColor() {
     return this.data.cfg?.io?.[0] ?? '#d76c6c'
   }
@@ -176,12 +185,19 @@ export class GraphStore {
     if (!node) {
       return
     }
+    if (patch.id !== undefined) {
+      node[0] = patch.id
+    }
     if (patch.title !== undefined) {
       node[1] = patch.title
     }
     if (patch.description !== undefined) {
       node[2] = patch.description
     }
+  }
+
+  hasNodeId(id: string, excludeIndex?: number): boolean {
+    return this.nodes.some((node, i) => i !== excludeIndex && node[0] === id)
   }
 
   moveNode(index: number, x: number, y: number) {
@@ -461,12 +477,14 @@ function normalizeConfig(input: unknown): GraphConfig | undefined {
     throw new Error('"cfg" must be an object when present.')
   }
 
+  const name = typeof input.name === 'string' ? input.name : undefined
+  const desc = typeof input.desc === 'string' ? input.desc : undefined
   const snap = input.snap === undefined ? 24 : numberOrThrow(input.snap, '"cfg.snap" must be a number.')
   const snapOn = input.snapOn === undefined ? true : Boolean(input.snapOn)
   const sl = normalizeSlots(input.sl)
   const io = normalizeIo(input.io)
 
-  return { snap, snapOn, sl, io }
+  return { ...(name !== undefined && { name }), ...(desc !== undefined && { desc }), snap, snapOn, sl, io }
 }
 
 function normalizeSlots(input: unknown): [number, number, number, number] {

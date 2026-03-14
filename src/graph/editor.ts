@@ -9,6 +9,7 @@ import {
   TextStyle,
 } from 'pixi.js'
 import { GraphStore, NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH } from './model'
+import { debounce } from '../utils'
 import {
   type OverlapState,
   createInitialOverlapState,
@@ -418,10 +419,12 @@ export class GraphEditor {
       const graphics = new Graphics()
       graphics.eventMode = 'static'
       graphics.cursor = 'pointer'
+      const debouncedHover = debounce(() => this.setHoveredLink(index), 100)
       graphics.on('pointerover', () => {
-        this.setHoveredLink(index)
+        debouncedHover()
       })
       graphics.on('pointerout', () => {
+        debouncedHover.cancel()
         this.setHoveredLink(null)
       })
       graphics.on('pointerdown', (event: FederatedPointerEvent) => {
@@ -1680,7 +1683,7 @@ export class GraphEditor {
     }
   }
 
-  private setHoveredLink(index: number | null) {
+  setHoveredLink(index: number | null) {
     if (this.hoveredLink === index) {
       return
     }
