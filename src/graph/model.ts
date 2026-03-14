@@ -288,6 +288,14 @@ export class GraphStore {
     this.rebuildAdjacency()
   }
 
+  updateLink(index: number, from: number, rel: number, to: number) {
+    if (index < 0 || index >= this.links.length) return
+    if (!this.nodes[from] || !this.nodes[to]) return
+    if (!this.relationTypes[rel]) return
+    this.links[index] = [from, rel, to]
+    this.rebuildAdjacency()
+  }
+
   removeNode(index: number) {
     if (index < 0 || index >= this.nodes.length) {
       return

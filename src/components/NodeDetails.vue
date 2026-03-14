@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, ref, type Ref } from 'vue'
+import { createElement, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
-import { BaseInput, BaseTabs } from './ui'
+import { BaseButton, BaseInput, BaseTabs } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkRow from './LinkRow.vue'
 
@@ -10,6 +11,11 @@ const editor = inject<Ref<GraphEditor | null>>('editor')!
 
 const nodeIndex = computed(() => graph.graphStoreInstance.selectedNode!)
 const node = computed(() => graph.graphStoreInstance.nodes[nodeIndex.value])
+const trashHtml = createElement(Trash2).outerHTML
+
+function removeNode() {
+  if (editor.value) graph.removeNode(editor.value)
+}
 
 const nodeId = computed({
   get: () => node.value?.[0] ?? '',
@@ -63,6 +69,8 @@ const activeLinks = computed(() =>
         <LinkRow v-for="li in activeLinks" :key="li" :linkIndex="li" :direction="activeConnectionTab.toLowerCase()" />
       </div>
     </div>
+    <div class="menu-divider"></div>
+    <BaseButton variant="ghost" class="delete-node-btn" @click="removeNode"><span v-html="trashHtml" /> Delete Node</BaseButton>
   </section>
 </template>
 
@@ -92,5 +100,23 @@ const activeLinks = computed(() =>
   grid-column: 1 / -1;
   color: var(--color-text-dim);
   font-size: 0.9rem;
+}
+
+.delete-node-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--color-text-dim);
+  font-size: 0.85rem;
+  padding: 0.4rem 0.5rem;
+}
+
+.delete-node-btn:hover {
+  color: #e05a5a;
+}
+
+.delete-node-btn :deep(svg) {
+  width: 14px;
+  height: 14px;
 }
 </style>

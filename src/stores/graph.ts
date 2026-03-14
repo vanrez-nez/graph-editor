@@ -108,16 +108,27 @@ export const useGraphStore = defineStore('graph', () => {
   function removeLink(editor: GraphEditor) {
     const s = graphStoreInstance.value
     if (s.selectedLink === null) return
+    const sourceNode = s.links[s.selectedLink]?.[0] ?? null
     snapshot()
     s.removeLink(s.selectedLink)
+    if (sourceNode !== null && s.nodes[sourceNode]) {
+      s.setNodeSelection(sourceNode)
+    }
     editor.rebuildEdges()
+    editor.refreshHighlights()
     notify()
   }
 
   function removeLinkByIndex(linkIndex: number, editor: GraphEditor) {
+    const s = graphStoreInstance.value
+    const sourceNode = s.links[linkIndex]?.[0] ?? null
     snapshot()
-    graphStoreInstance.value.removeLink(linkIndex)
+    s.removeLink(linkIndex)
+    if (sourceNode !== null && s.nodes[sourceNode]) {
+      s.setNodeSelection(sourceNode)
+    }
     editor.rebuildEdges()
+    editor.refreshHighlights()
     notify()
   }
 

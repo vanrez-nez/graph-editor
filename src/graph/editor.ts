@@ -87,6 +87,7 @@ interface NodeView {
   contentMask: Graphics
   title: Text
   height: number
+  slotsActive: boolean
 }
 
 interface EdgeView {
@@ -137,6 +138,36 @@ interface MarqueeState {
   baseSelection: Set<number>
 }
 
+interface SlotDragTarget {
+  nodeIndex: number
+  side: SlotSide
+  slotIndex: number
+  x: number
+  y: number
+}
+
+interface SlotPointerTarget {
+  side: SlotSide
+  slotIndex: number
+  assignments: ConnectorAssignment[]
+}
+
+interface SlotDragState {
+  pointerId: number
+  sourceNodeIndex: number
+  sourceSide: SlotSide
+  sourceSlotIndex: number
+  role: LinkRole
+  linkIndex: number | null
+  relIndex: number
+  anchorX: number
+  anchorY: number
+  currentX: number
+  currentY: number
+  moved: boolean
+  target: SlotDragTarget | null
+}
+
 interface EditorCallbacks {
   onSelectionChange?: () => void
   onGraphChange?: () => void
@@ -150,6 +181,7 @@ interface ConnectorAssignment {
   role: LinkRole
   side: SlotSide
   slotIndex: number
+  pinnedSlot?: number
 }
 
 interface RoutePoint {
@@ -188,6 +220,10 @@ export class GraphEditor {
   private readonly nodeViews = new Map<number, NodeView>()
   private readonly edgeViews = new Map<number, EdgeView>()
   private readonly connectorAssignments = new Map<number, Record<SlotSide, ConnectorAssignment[]>>()
+  private readonly slotOverrides = new Map<number, {
+    sourceSide: SlotSide, sourceSlot: number,
+    targetSide: SlotSide, targetSlot: number,
+  }>()
   private readonly slotSelectionCycle = new Map<string, number>()
   private readonly queuedEdges: number[] = []
   private readonly queuedEdgeSet = new Set<number>()
@@ -198,7 +234,10 @@ export class GraphEditor {
   private dragState: DragState | null = null
   private panState: PanState | null = null
   private marqueeState: MarqueeState | null = null
+  private slotDragState: SlotDragState | null = null
+  private readonly dragPreview = new Graphics()
   private viewAnimation: ViewAnimation | null = null
+  private pendingViewSyncFrame: number | null = null
   private spacePressed = false
   private viewX = 0
   private viewY = 0
@@ -225,6 +264,7 @@ export class GraphEditor {
     this.app.stage.addChild(this.world)
     this.app.stage.addChild(this.marqueeOverlay)
     this.world.addChild(this.edgeLayer)
+    this.world.addChild(this.dragPreview)
     this.world.addChild(this.nodeLayer)
 
     this.installInteraction()
@@ -234,6 +274,7 @@ export class GraphEditor {
     this.app.ticker.add(this.processViewAnimation)
     this.app.ticker.add(this.processDashAnimation)
     this.app.ticker.add(this.processAlphaAnimation)
+    this.app.ticker.add(this.processTransformGuard)
     this.updateCanvasCursor()
     window.addEventListener('resize', this.handleResize)
     this.app.canvas.addEventListener('wheel', this.handleWheel, { passive: false })
@@ -245,16 +286,17 @@ export class GraphEditor {
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
-    const fit = this.getFitView()
-    this.setView(fit.viewX, fit.viewY, fit.zoom)
+    this.syncViewTo(this.getFitView())
     this.refreshHighlights()
   }
 
   rebuild() {
+    this.stopViewAnimation()
     this.selectedNodes.clear()
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
+    this.syncView()
     this.refreshHighlights()
     this.refreshVisibility()
   }
@@ -307,6 +349,7 @@ export class GraphEditor {
     this.queuedEdgeSet.clear()
     this.overlapState = createInitialOverlapState()
     this.overlapDirty = false
+    this.hoveredLink = null
     this.edgeLayer.removeChildren()
     this.buildEdges()
     this.refreshHighlights()
@@ -347,6 +390,9 @@ export class GraphEditor {
   }
 
   destroy() {
+    this.cancelPendingViewSync()
+    this.dragPreview.clear()
+    this.slotDragState = null
     this.app.ticker.remove(this.processEdgeWork)
     this.app.ticker.remove(this.processOverlapWork)
     this.app.ticker.remove(this.processViewAnimation)
@@ -354,6 +400,7 @@ export class GraphEditor {
     this.app.ticker.remove(this.processAlphaAnimation)
     this.app.canvas.removeEventListener('wheel', this.handleWheel)
     window.removeEventListener('resize', this.handleResize)
+    window.removeEventListener('pointerup', this.handleWindowPointerUp)
   }
 
   private clearScene() {
@@ -368,11 +415,14 @@ export class GraphEditor {
     this.nodeAlphaTargets.clear()
     this.edgeAlphaTargets.clear()
     this.connectorAssignments.clear()
+    this.slotOverrides.clear()
     this.queuedEdges.length = 0
     this.queuedEdgeSet.clear()
     this.overlapState = createInitialOverlapState()
     this.overlapDirty = false
     this.marqueeOverlay.clear()
+    this.dragPreview.clear()
+    this.slotDragState = null
     this.nodeLayer.removeChildren()
     this.edgeLayer.removeChildren()
   }
@@ -383,7 +433,7 @@ export class GraphEditor {
       container.position.set(x, y)
       container.eventMode = 'static'
       container.cursor = 'grab'
-      container.hitArea = new Rectangle(0, 0, NODE_WIDTH, NODE_HEIGHT)
+      container.hitArea = new Rectangle(-12, -12, NODE_WIDTH + 24, NODE_HEIGHT + 24)
 
       const frame = new Graphics()
       const slotLayer = new Container()
@@ -398,20 +448,38 @@ export class GraphEditor {
       title.eventMode = 'none'
 
       container.addChild(frame)
-      container.addChild(slotLayer)
       content.addChild(title)
       content.mask = contentMask
       container.addChild(contentMask)
       container.addChild(content)
+      container.addChild(slotLayer)
 
       container.on('pointerdown', (event: FederatedPointerEvent) => {
         event.stopPropagation()
+        const local = container.toLocal(event.global)
+        const slotTarget = this.getSlotPointerTarget(index, local.x, local.y)
+        if (slotTarget) {
+          this.startSlotDrag(index, slotTarget.side, slotTarget.slotIndex, slotTarget.assignments, event)
+          return
+        }
         this.startNodeDrag(index, event)
       })
-      container.on('pointerover', () => {
+      container.on('pointerenter', () => {
         this.setHoveredNode(index)
       })
-      container.on('pointerout', () => {
+      container.on('pointermove', (event: FederatedPointerEvent) => {
+        const local = container.toLocal(event.global)
+        const slotTarget = this.getSlotPointerTarget(index, local.x, local.y)
+        if (slotTarget) {
+          this.setHoveredSlot({ nodeIndex: index, side: slotTarget.side, slotIndex: slotTarget.slotIndex })
+        } else if (this.hoveredSlot?.nodeIndex === index) {
+          this.setHoveredSlot(null)
+        }
+      })
+      container.on('pointerleave', () => {
+        if (this.hoveredSlot?.nodeIndex === index) {
+          this.setHoveredSlot(null)
+        }
         this.setHoveredNode(null)
       })
       container.on('pointertap', (event: FederatedPointerEvent) => {
@@ -431,6 +499,7 @@ export class GraphEditor {
         contentMask,
         title,
         height: NODE_HEIGHT,
+        slotsActive: false,
       })
       this.nodeLayer.addChild(container)
       this.updateNodeLayout(index)
@@ -524,8 +593,12 @@ export class GraphEditor {
     view.frame.rect(0, 0, NODE_WIDTH, nodeHeight).stroke({ width: isHovered && !isSelected ? 2.5 : 2, color: strokeColor })
     view.frame.rect(0, 0, 6, nodeHeight).fill({ color: stripeColor })
     view.frame.rect(0, 0, NODE_WIDTH, 28).fill({ color: 0xffffff, alpha: 0.04 })
-    this.drawSlotMarkers(index, view.frame, isSelected || isConnected || isHovered || isHoverLinked)
-    this.redrawSlotHitAreas(index, isSelected || isConnected || isHovered || isHoverLinked)
+    const slotsActive = isSelected || isConnected || isHovered || isHoverLinked
+    this.drawSlotMarkers(index, view.frame, slotsActive)
+    if (view.slotsActive !== slotsActive) {
+      view.slotsActive = slotsActive
+      this.redrawSlotHitAreas(index, slotsActive)
+    }
 
     view.title.visible = true
 
@@ -559,7 +632,8 @@ export class GraphEditor {
         grouped.set(assignment.slotIndex, slotAssignments)
       })
 
-      for (const [slotIndex, slotAssignments] of grouped) {
+      for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
+        const slotAssignments = grouped.get(slotIndex) ?? []
         const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
         const hit = new Graphics()
         const hitSize = Math.max(12, markerSize + 10)
@@ -573,6 +647,7 @@ export class GraphEditor {
         ).fill({ color: 0xffffff, alpha: 0.001 })
         hit.on('pointerdown', (event: FederatedPointerEvent) => {
           event.stopPropagation()
+          this.startSlotDrag(index, side, slotIndex, slotAssignments, event)
         })
         hit.on('pointerover', () => {
           this.setHoveredSlot({ nodeIndex: index, side, slotIndex })
@@ -582,7 +657,9 @@ export class GraphEditor {
         })
         hit.on('pointertap', (event: FederatedPointerEvent) => {
           event.stopPropagation()
-          this.selectSlotConnection(index, side, slotIndex, slotAssignments)
+          if (!this.slotDragState?.moved) {
+            this.selectSlotConnection(index, side, slotIndex, slotAssignments)
+          }
         })
         view.slotLayer.addChild(hit)
       }
@@ -664,6 +741,7 @@ export class GraphEditor {
     this.app.stage.on('pointerup', this.handlePointerUp)
     this.app.stage.on('pointerupoutside', this.handlePointerUp)
     this.app.stage.on('globalpointermove', this.handlePointerMove)
+    window.addEventListener('pointerup', this.handleWindowPointerUp)
   }
 
   private startNodeDrag(index: number, event: FederatedPointerEvent) {
@@ -703,6 +781,94 @@ export class GraphEditor {
       moved: false,
     }
     this.updateCanvasCursor()
+  }
+
+  private startSlotDrag(
+    nodeIndex: number,
+    side: SlotSide,
+    slotIndex: number,
+    slotAssignments: ConnectorAssignment[],
+    event: FederatedPointerEvent,
+  ) {
+    const node = this.store.nodes[nodeIndex]
+    const [, , , [nx, ny]] = node
+    const sideIndex = SIDE_ORDER.indexOf(side)
+    const allAssignments = this.getConnectorAssignments(nodeIndex)
+    const slotCount = this.getRenderedSlotCount(sideIndex, allAssignments[side])
+    const localPoint = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(nodeIndex))
+    const anchorX = nx + localPoint.x
+    const anchorY = ny + localPoint.y
+
+    const assignment = slotAssignments[0] ?? null
+    const role: LinkRole = assignment
+      ? assignment.role
+      : (side === 'left' || side === 'top' ? 'target' : 'source')
+    const linkIndex = assignment?.linkIndex ?? null
+    const relIndex = linkIndex !== null
+      ? this.store.links[linkIndex][1]
+      : (this.store.relationTypes[0] ? 0 : -1)
+
+    this.slotDragState = {
+      pointerId: event.pointerId,
+      sourceNodeIndex: nodeIndex,
+      sourceSide: side,
+      sourceSlotIndex: slotIndex,
+      role,
+      linkIndex,
+      relIndex,
+      anchorX,
+      anchorY,
+      currentX: anchorX,
+      currentY: anchorY,
+      moved: false,
+      target: null,
+    }
+  }
+
+  private getSlotPointerTarget(nodeIndex: number, localX: number, localY: number): SlotPointerTarget | null {
+    const view = this.nodeViews.get(nodeIndex)
+    if (!view || !view.slotsActive || this.zoom < 0.45) {
+      return null
+    }
+
+    const sideAssignments = this.getConnectorAssignments(nodeIndex)
+    let bestTarget: SlotPointerTarget | null = null
+    let bestDistance = Infinity
+
+    SIDE_ORDER.forEach((side, sideIndex) => {
+      const assignments = sideAssignments[side]
+      const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
+      const markerSize = getSlotMarkerSize(side, slotCount, this.getNodeHeight(nodeIndex))
+      const grouped = new Map<number, ConnectorAssignment[]>()
+
+      assignments.forEach((assignment) => {
+        const slotAssignments = grouped.get(assignment.slotIndex) ?? []
+        slotAssignments.push(assignment)
+        grouped.set(assignment.slotIndex, slotAssignments)
+      })
+
+      for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
+        const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(nodeIndex))
+        const hitSize = Math.max(16, markerSize + 12)
+        const dx = localX - point.x
+        const dy = localY - point.y
+        if (Math.abs(dx) > hitSize / 2 || Math.abs(dy) > hitSize / 2) {
+          continue
+        }
+
+        const distance = dx * dx + dy * dy
+        if (distance < bestDistance) {
+          bestDistance = distance
+          bestTarget = {
+            side,
+            slotIndex,
+            assignments: grouped.get(slotIndex) ?? [],
+          }
+        }
+      }
+    })
+
+    return bestTarget
   }
 
   private readonly handleStagePointerDown = (event: FederatedPointerEvent) => {
@@ -752,6 +918,41 @@ export class GraphEditor {
   }
 
   private readonly handlePointerMove = (event: FederatedPointerEvent) => {
+    if (this.slotDragState && event.pointerId === this.slotDragState.pointerId) {
+      const worldPoint = this.screenToWorld(event.global.x, event.global.y)
+      this.slotDragState.currentX = worldPoint.x
+      this.slotDragState.currentY = worldPoint.y
+
+      if (!this.slotDragState.moved) {
+        const anchorScreen = this.worldToScreen(this.slotDragState.anchorX, this.slotDragState.anchorY)
+        const dx = Math.abs(event.global.x - anchorScreen.x)
+        const dy = Math.abs(event.global.y - anchorScreen.y)
+        if (dx < DRAG_THRESHOLD && dy < DRAG_THRESHOLD) return
+        this.slotDragState.moved = true
+        this.callbacks.onDragStart?.()
+      }
+
+      const previousTarget = this.slotDragState.target
+      const newTarget = this.findSlotAt(
+        worldPoint.x,
+        worldPoint.y,
+        this.slotDragState.sourceNodeIndex,
+      )
+      this.slotDragState.target = newTarget
+
+      if (previousTarget?.nodeIndex !== newTarget?.nodeIndex) {
+        if (previousTarget) this.redrawNodeFrame(previousTarget.nodeIndex)
+        if (newTarget) this.redrawNodeFrame(newTarget.nodeIndex)
+      } else if (previousTarget?.side !== newTarget?.side || previousTarget?.slotIndex !== newTarget?.slotIndex) {
+        if (newTarget) this.redrawNodeFrame(newTarget.nodeIndex)
+        if (previousTarget) this.redrawNodeFrame(previousTarget.nodeIndex)
+      }
+
+      this.drawDragPreview()
+      this.updateCanvasCursor()
+      return
+    }
+
     if (this.dragState && event.pointerId === this.dragState.pointerId) {
       const movedEnough =
         Math.abs(event.global.x - this.dragState.startScreenX) >= DRAG_THRESHOLD ||
@@ -853,6 +1054,17 @@ export class GraphEditor {
         this.panState.viewY + (event.global.y - this.panState.startY),
         this.zoom,
       )
+    }
+  }
+
+  private readonly handleWindowPointerUp = (event: PointerEvent) => {
+    if (this.slotDragState && event.pointerId === this.slotDragState.pointerId) {
+      if (this.slotDragState.moved) {
+        this.completeSlotDrag()
+      }
+      this.slotDragState = null
+      this.dragPreview.clear()
+      this.updateCanvasCursor()
     }
   }
 
@@ -1022,6 +1234,7 @@ export class GraphEditor {
   }
 
   private animateToView(target: { viewX: number, viewY: number, zoom: number }) {
+    this.cancelPendingViewSync()
     this.viewAnimation = {
       startedAt: performance.now(),
       durationMs: VIEW_ANIMATION_MS,
@@ -1036,6 +1249,41 @@ export class GraphEditor {
 
   private stopViewAnimation() {
     this.viewAnimation = null
+  }
+
+  private syncView() {
+    this.syncViewTo({
+      viewX: this.viewX,
+      viewY: this.viewY,
+      zoom: this.zoom,
+    })
+  }
+
+  private syncViewTo(target: { viewX: number, viewY: number, zoom: number }) {
+    this.cancelPendingViewSync()
+    this.setView(target.viewX, target.viewY, target.zoom)
+    this.invalidateWorldTransform()
+
+    // Some scene rebuilds settle one frame later; reapplying the same viewport
+    // avoids the transient "zoomed in" state until the user pans again.
+    this.pendingViewSyncFrame = window.requestAnimationFrame(() => {
+      this.pendingViewSyncFrame = null
+      this.setView(target.viewX, target.viewY, target.zoom)
+      this.invalidateWorldTransform()
+    })
+  }
+
+  private cancelPendingViewSync() {
+    if (this.pendingViewSyncFrame === null) {
+      return
+    }
+
+    window.cancelAnimationFrame(this.pendingViewSyncFrame)
+    this.pendingViewSyncFrame = null
+  }
+
+  private invalidateWorldTransform() {
+    this.world._onUpdate()
   }
 
   private readonly processViewAnimation = () => {
@@ -1078,6 +1326,11 @@ export class GraphEditor {
   }
 
   private updateCanvasCursor() {
+    if (this.slotDragState?.moved) {
+      this.app.canvas.style.cursor = 'crosshair'
+      return
+    }
+
     if ((this.dragState && this.dragState.moved) || (this.panState && this.panState.moved)) {
       this.app.canvas.style.cursor = 'grabbing'
       return
@@ -1320,6 +1573,10 @@ export class GraphEditor {
     }
   }
 
+  private readonly processTransformGuard = () => {
+    // no-op: kept for ticker registration
+  }
+
   private readonly processAlphaAnimation = () => {
     for (const [index, target] of this.nodeAlphaTargets) {
       const view = this.nodeViews.get(index)
@@ -1432,7 +1689,7 @@ export class GraphEditor {
 
     view.title.position.set(12, titleY)
     view.height = nextHeight
-    view.container.hitArea = new Rectangle(0, 0, NODE_WIDTH, nextHeight)
+    view.container.hitArea = new Rectangle(-12, -12, NODE_WIDTH + 24, nextHeight + 24)
 
     view.contentMask.clear()
     view.contentMask.rect(10, 8, NODE_WIDTH - 20, nextHeight - 18).fill({ color: 0xffffff, alpha: 1 })
@@ -1555,15 +1812,49 @@ export class GraphEditor {
       if (active) {
         for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
           const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
+          const isDragTarget = this.slotDragState?.target?.nodeIndex === index &&
+            this.slotDragState.target.side === side &&
+            this.slotDragState.target.slotIndex === slotIndex
+          const isEmptyHovered = !isDragTarget &&
+            this.hoveredSlot?.nodeIndex === index &&
+            this.hoveredSlot.side === side &&
+            this.hoveredSlot.slotIndex === slotIndex
+
           graphics.rect(
             point.x - markerSize / 2,
             point.y - markerSize / 2,
             markerSize,
             markerSize,
           ).fill({
-            color: EMPTY_SLOT_COLOR,
-            alpha: 0.9,
+            color: isDragTarget ? this.getDragTargetColor() : isEmptyHovered ? 0x4a6070 : EMPTY_SLOT_COLOR,
+            alpha: isDragTarget || isEmptyHovered ? 1 : 0.9,
           })
+
+          if (isDragTarget) {
+            graphics.rect(
+              point.x - markerSize / 2 - 3,
+              point.y - markerSize / 2 - 3,
+              markerSize + 6,
+              markerSize + 6,
+            ).stroke({
+              width: 1.5,
+              color: this.getDragTargetColor(),
+              alpha: 0.8,
+            })
+          }
+
+          if (isEmptyHovered) {
+            graphics.rect(
+              point.x - markerSize / 2 - 2.5,
+              point.y - markerSize / 2 - 2.5,
+              markerSize + 5,
+              markerSize + 5,
+            ).stroke({
+              width: 1.5,
+              color: 0xaabbcc,
+              alpha: 0.9,
+            })
+          }
         }
       }
 
@@ -1597,6 +1888,12 @@ export class GraphEditor {
         }
       })
     })
+  }
+
+  private getDragTargetColor(): number {
+    if (!this.slotDragState || this.slotDragState.relIndex < 0) return 0x7bd0ff
+    const colorStr = this.store.getRelationColor(this.slotDragState.relIndex)
+    return typeof colorStr === 'number' ? colorStr : parseInt(colorStr.replace('#', ''), 16)
   }
 
   private getSlotAnchor(
@@ -1666,6 +1963,169 @@ export class GraphEditor {
     this.store.setLinkSelection(assignment.linkIndex)
     this.refreshHighlights()
     this.callbacks.onSelectionChange?.()
+  }
+
+  private drawDragPreview() {
+    this.dragPreview.clear()
+    if (!this.slotDragState || !this.slotDragState.moved) return
+
+    const { anchorX, anchorY, currentX, currentY, relIndex, sourceSide, target } = this.slotDragState
+    const color = relIndex >= 0 ? this.store.getRelationColor(relIndex) : 0x7bd0ff
+    const thickness = clamp(EDGE_THICKNESS, EDGE_MIN_SCREEN_PX / this.zoom, EDGE_MAX_SCREEN_PX / this.zoom)
+    const alpha = target ? 0.8 : 0.5
+
+    const source = { x: anchorX, y: anchorY, side: sourceSide }
+    const endX = target ? target.x : currentX
+    const endY = target ? target.y : currentY
+    const endSide = target ? target.side : this.inferCursorSide(anchorX, anchorY, currentX, currentY, sourceSide)
+    const targetEndpoint = { x: endX, y: endY, side: endSide }
+
+    const stub = this.getAdaptiveStubLength(source, targetEndpoint)
+    const lead = this.getPortLeadLength(stub)
+    const points = buildFallbackRoutePoints(source, targetEndpoint, stub, lead)
+    const segments = pointsToSegments(compressRoutePoints(points))
+    for (const [x1, y1, x2, y2] of segments) {
+      drawAxisAlignedSegment(this.dragPreview, x1, y1, x2, y2, thickness, color, alpha)
+    }
+  }
+
+  private completeSlotDrag() {
+    if (!this.slotDragState) return
+    const { sourceNodeIndex, sourceSide, sourceSlotIndex, role, linkIndex, relIndex, target } = this.slotDragState
+
+    if (!target) return
+    if (target.nodeIndex === sourceNodeIndex) return
+    if (relIndex < 0) return
+
+    if (linkIndex !== null) {
+      // Rerouting an existing link — capture the untouched endpoint before rebuild clears cache
+      const link = this.store.links[linkIndex]
+      const movedIsSource = role === 'source'
+      const keptNodeIndex = movedIsSource ? link[2] : link[0]
+      const keptRole: LinkRole = movedIsSource ? 'target' : 'source'
+      const keptAssignment = this.getResolvedConnectorAssignment(
+        keptNodeIndex,
+        movedIsSource ? link[0] : link[2],
+        linkIndex,
+        keptRole,
+      )
+
+      if (movedIsSource) {
+        this.store.updateLink(linkIndex, target.nodeIndex, link[1], link[2])
+        this.slotOverrides.set(linkIndex, {
+          sourceSide: target.side,
+          sourceSlot: target.slotIndex,
+          targetSide: keptAssignment?.side ?? 'left',
+          targetSlot: keptAssignment?.slotIndex ?? 0,
+        })
+      } else {
+        this.store.updateLink(linkIndex, link[0], link[1], target.nodeIndex)
+        this.slotOverrides.set(linkIndex, {
+          sourceSide: keptAssignment?.side ?? 'right',
+          sourceSlot: keptAssignment?.slotIndex ?? 0,
+          targetSide: target.side,
+          targetSlot: target.slotIndex,
+        })
+      }
+    } else {
+      let newLinkIndex: number
+      if (role === 'source') {
+        newLinkIndex = this.store.addLink(sourceNodeIndex, relIndex, target.nodeIndex)
+        this.slotOverrides.set(newLinkIndex, {
+          sourceSide: sourceSide,
+          sourceSlot: sourceSlotIndex,
+          targetSide: target.side,
+          targetSlot: target.slotIndex,
+        })
+      } else {
+        newLinkIndex = this.store.addLink(target.nodeIndex, relIndex, sourceNodeIndex)
+        this.slotOverrides.set(newLinkIndex, {
+          sourceSide: target.side,
+          sourceSlot: target.slotIndex,
+          targetSide: sourceSide,
+          targetSlot: sourceSlotIndex,
+        })
+      }
+    }
+
+    this.rebuildEdges()
+    this.slotOverrides.clear()
+    this.callbacks.onGraphChange?.()
+  }
+
+  private findSlotAt(worldX: number, worldY: number, excludeNodeIndex: number): SlotDragTarget | null {
+    const snapMargin = 24
+    const dragLinkIndex = this.slotDragState?.linkIndex ?? null
+
+    for (const [index] of this.nodeViews) {
+      if (index === excludeNodeIndex) continue
+      const node = this.store.nodes[index]
+      if (!node) continue
+      const [, , , [nx, ny]] = node
+      const nh = this.getNodeHeight(index)
+
+      if (worldX < nx - snapMargin || worldX > nx + NODE_WIDTH + snapMargin ||
+          worldY < ny - snapMargin || worldY > ny + nh + snapMargin) {
+        continue
+      }
+
+      const sideAssignments = this.getConnectorAssignments(index)
+
+      let bestSlot: SlotDragTarget | null = null
+      let bestDist = Infinity
+      let bestOccupied = false
+
+      for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex++) {
+        const side = SIDE_ORDER[sideIndex]
+        const assignments = sideAssignments[side]
+        const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
+
+        // Build set of occupied slot indexes on this side
+        const occupiedSlots = new Set<number>()
+        for (const a of assignments) {
+          // When rerouting, the dragged link's own slot is not considered occupied
+          if (a.linkIndex !== dragLinkIndex) {
+            occupiedSlots.add(a.slotIndex)
+          }
+        }
+
+        for (let slotIndex = 0; slotIndex < slotCount; slotIndex++) {
+          const point = getBorderSlotPosition(side, slotIndex, slotCount, nh)
+          const slotX = nx + point.x
+          const slotY = ny + point.y
+          const dist = Math.hypot(worldX - slotX, worldY - slotY)
+
+          if (dist < bestDist) {
+            bestDist = dist
+            bestOccupied = occupiedSlots.has(slotIndex)
+            bestSlot = { nodeIndex: index, side, slotIndex, x: slotX, y: slotY }
+          }
+        }
+      }
+
+      // If the closest slot is occupied, reject — don't auto-pick a farther free slot
+      if (bestOccupied) return null
+
+      if (bestSlot) return bestSlot
+    }
+
+    return null
+  }
+
+  private inferCursorSide(
+    anchorX: number, anchorY: number,
+    cursorX: number, cursorY: number,
+    sourceSide: SlotSide,
+  ): SlotSide {
+    const dx = cursorX - anchorX
+    const dy = cursorY - anchorY
+
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      // Horizontal dominant — cursor arrives from left or right
+      return dx >= 0 ? 'left' : 'right'
+    }
+    // Vertical dominant — cursor arrives from top or bottom
+    return dy >= 0 ? 'top' : 'bottom'
   }
 
   getSelectedNodeSet() {
@@ -1748,14 +2208,21 @@ export class GraphEditor {
 
     const previousNodeIndex = this.hoveredSlot?.nodeIndex ?? null
     this.hoveredSlot = slot
+
+    // Update container cursor so slot cursor isn't overridden by the parent's 'grab'
     if (previousNodeIndex !== null) {
+      const prevView = this.nodeViews.get(previousNodeIndex)
+      if (prevView) prevView.container.cursor = 'grab'
       this.redrawNodeFrame(previousNodeIndex)
     }
-    if (slot && slot.nodeIndex !== previousNodeIndex) {
-      this.redrawNodeFrame(slot.nodeIndex)
-    }
-    if (slot && slot.nodeIndex === previousNodeIndex) {
-      this.redrawNodeFrame(slot.nodeIndex)
+    if (slot) {
+      const slotView = this.nodeViews.get(slot.nodeIndex)
+      if (slotView) slotView.container.cursor = 'crosshair'
+      if (slot.nodeIndex !== previousNodeIndex) {
+        this.redrawNodeFrame(slot.nodeIndex)
+      } else {
+        this.redrawNodeFrame(slot.nodeIndex)
+      }
     }
   }
 
@@ -1765,25 +2232,29 @@ export class GraphEditor {
       return cached
     }
 
-    const assignments: Array<Omit<ConnectorAssignment, 'side' | 'slotIndex'> & { preferredSide: SlotSide }> = []
+    const assignments: Array<Omit<ConnectorAssignment, 'side' | 'slotIndex'> & { preferredSide: SlotSide, pinnedSlot?: number }> = []
 
     for (const linkIndex of this.store.outgoing[nodeIndex] ?? []) {
       const [, , to] = this.store.links[linkIndex]
+      const override = this.slotOverrides.get(linkIndex)
       assignments.push({
         linkIndex,
         otherNodeIndex: to,
         role: 'source',
-        preferredSide: this.getNodeSide(nodeIndex, to, 'source'),
+        preferredSide: override ? override.sourceSide : this.getNodeSide(nodeIndex, to, 'source'),
+        pinnedSlot: override?.sourceSlot,
       })
     }
 
     for (const linkIndex of this.store.incoming[nodeIndex] ?? []) {
       const [from] = this.store.links[linkIndex]
+      const override = this.slotOverrides.get(linkIndex)
       assignments.push({
         linkIndex,
         otherNodeIndex: from,
         role: 'target',
-        preferredSide: this.getNodeSide(nodeIndex, from, 'target'),
+        preferredSide: override ? override.targetSide : this.getNodeSide(nodeIndex, from, 'target'),
+        pinnedSlot: override?.targetSlot,
       })
     }
 
@@ -1815,19 +2286,22 @@ export class GraphEditor {
     }
 
     for (const assignment of assignments) {
-      const side = this.pickConnectorSide(
-        assignment.preferredSide,
-        assignment.otherNodeIndex,
-        nodeIndex,
-        result,
-        slotConfig,
-      )
+      const side = assignment.pinnedSlot !== undefined
+        ? assignment.preferredSide
+        : this.pickConnectorSide(
+            assignment.preferredSide,
+            assignment.otherNodeIndex,
+            nodeIndex,
+            result,
+            slotConfig,
+          )
       result[side].push({
         linkIndex: assignment.linkIndex,
         otherNodeIndex: assignment.otherNodeIndex,
         role: assignment.role,
         side,
         slotIndex: -1,
+        pinnedSlot: assignment.pinnedSlot,
       })
     }
 
@@ -1853,33 +2327,54 @@ export class GraphEditor {
     configuredSlots: number,
   ) {
     const slotCount = Math.max(configuredSlots, assignments.length || 1)
-    const sources = assignments
+
+    // Separate pinned (user-overridden) from unpinned assignments
+    const pinned = assignments.filter((a) => a.pinnedSlot !== undefined)
+    const unpinned = assignments.filter((a) => a.pinnedSlot === undefined)
+
+    // Place pinned assignments at their requested slot (clamped to valid range)
+    const resolved: ConnectorAssignment[] = []
+    const usedSlots = new Set<number>()
+
+    for (const assignment of pinned) {
+      const slot = Math.max(0, Math.min(assignment.pinnedSlot!, slotCount - 1))
+      resolved.push({ ...assignment, slotIndex: slot })
+      usedSlots.add(slot)
+    }
+
+    if (unpinned.length === 0) {
+      return resolved.sort((left, right) => left.slotIndex - right.slotIndex)
+    }
+
+    // Assign unpinned using the original source/target grouping logic
+    const sources = unpinned
       .filter((assignment) => assignment.role === 'source')
       .sort((left, right) => this.compareConnectorAssignments(nodeIndex, side, left, right))
-    const targets = assignments
+    const targets = unpinned
       .filter((assignment) => assignment.role === 'target')
       .sort((left, right) => this.compareConnectorAssignments(nodeIndex, side, left, right))
 
-    if (!sources.length || !targets.length) {
-      return [...sources, ...targets].map((assignment, index) => ({
-        ...assignment,
-        slotIndex: index,
-      }))
+    // Collect free slots
+    const freeSlots: number[] = []
+    for (let i = 0; i < slotCount; i++) {
+      if (!usedSlots.has(i)) freeSlots.push(i)
     }
 
-    const resolved: ConnectorAssignment[] = []
-    sources.forEach((assignment, index) => {
-      resolved.push({
-        ...assignment,
-        slotIndex: index,
+    if (!sources.length || !targets.length) {
+      const combined = [...sources, ...targets]
+      combined.forEach((assignment, index) => {
+        resolved.push({ ...assignment, slotIndex: freeSlots[index] ?? index })
       })
-    })
-    targets.forEach((assignment, index) => {
-      resolved.push({
-        ...assignment,
-        slotIndex: slotCount - targets.length + index,
+    } else {
+      // Sources get low free slots, targets get high free slots
+      sources.forEach((assignment, index) => {
+        resolved.push({ ...assignment, slotIndex: freeSlots[index] ?? index })
       })
-    })
+      const targetStart = freeSlots.length - targets.length
+      targets.forEach((assignment, index) => {
+        resolved.push({ ...assignment, slotIndex: freeSlots[targetStart + index] ?? (slotCount - targets.length + index) })
+      })
+    }
 
     return resolved.sort((left, right) => left.slotIndex - right.slotIndex)
   }
