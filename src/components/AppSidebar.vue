@@ -74,7 +74,7 @@ const appVersion = __APP_VERSION__
 <template>
   <aside class="sidebar" :class="{ open: ui.sidebarOpen }">
     <div class="sidebar-header">
-      <h2>idle-game</h2>
+      <h2>Node Graph Editor</h2>
       <BaseButton icon variant="ghost" class="sidebar-close" aria-label="Close sidebar" @click="ui.closeSidebar()">
         <span v-html="xHtml" />
       </BaseButton>

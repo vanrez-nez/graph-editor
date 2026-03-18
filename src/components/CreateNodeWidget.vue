@@ -29,8 +29,9 @@ function handleCreateNode() {
   <div class="create-node-widget-anchor" :class="{ 'sidebar-open': ui.sidebarOpen }">
     <FloatingWidget>
       <div class="create-node-controls">
-        <BaseButton icon variant="ghost" v-on="createNodeHint" @click="handleCreateNode" aria-label="Create node">
+        <BaseButton variant="ghost" class="create-node-button" v-on="createNodeHint" @click="handleCreateNode" aria-label="Create node">
           <span v-html="squarePlusHtml" />
+          <span>Create Node</span>
         </BaseButton>
       </div>
     </FloatingWidget>
@@ -61,12 +62,17 @@ function handleCreateNode() {
   gap: 0.15rem;
 }
 
-.create-node-controls button {
+.create-node-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   min-width: 0;
-  padding: 0.25rem;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
 }
 
-.create-node-controls :deep(svg) {
+.create-node-button :deep(svg) {
   width: 16px;
   height: 16px;
   display: block;
