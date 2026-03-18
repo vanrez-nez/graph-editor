@@ -1,24 +1,24 @@
 import { FederatedPointerEvent } from 'pixi.js'
-import { createSlotDragState, type SlotDragState, type SlotEndpointAssignment } from './slotDrag'
+import { createSlotDragState, type SlotDragState, type SlotEndpointAssignment } from '../slotDrag'
 import {
   getNodeSide,
   SIDE_ORDER,
   type ConnectorAssignment,
   type LinkRole,
   type SlotSide,
-} from './linkSlots'
+} from '../linkSlots'
 import {
   renderNodeFrameBackground,
   renderSlotMarkers,
   type NodeFrameStyle,
   type SlotMarkerState,
-} from './graphRendering'
+} from '../graphRendering'
 import {
   createSlotHitArea,
   clearSlotLayer,
   type NodeView,
-} from './graphScene'
-import type { EdgeEndpoint } from './edgeRouting'
+} from '../graphScene'
+import type { EdgeEndpoint } from '../edgeRouting'
 import {
   findNodeSlotDragTarget,
   findSlotPointerTarget,
@@ -28,9 +28,9 @@ import {
   groupConnectorAssignmentsBySlot,
   type SlotDragTarget,
   type SlotPointerTarget,
-} from './slotHitTesting'
-import type { GraphLinkTuple, GraphNodeTuple } from './model'
-import { NODE_WIDTH } from './model'
+} from '../slotHitTesting'
+import type { GraphLinkTuple, GraphNodeTuple } from '../model'
+import { NODE_WIDTH } from '../model'
 
 export interface NodeSlotFlags {
   isVisibleByNodeState: boolean

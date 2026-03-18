@@ -13,6 +13,7 @@ import {
 } from '../constants/colors'
 import { isLegacyDefaultSlotConfig, resolveSlotConfig, type SlotConfig } from './slotGeometry'
 import { snapWorldPoint, snapWorldValue } from './grid'
+import { calculateDirectedNodeLevels } from './utils'
 
 export const NODE_WIDTH = 440
 export const NODE_HEIGHT = 120
@@ -775,46 +776,7 @@ function normalizeNodePositions(nodes: GraphNodeTuple[], cfg?: GraphConfig): Gra
 }
 
 function calculateNodeLevels(nodeCount: number, links: GraphLinkTuple[]) {
-  const incomingCount = Array.from({ length: nodeCount }, () => 0)
-  const outgoing = Array.from({ length: nodeCount }, () => [] as number[])
-
-  for (const [from, , to] of links) {
-    outgoing[from].push(to)
-    incomingCount[to] += 1
-  }
-
-  const queue: number[] = []
-  const levels = Array.from({ length: nodeCount }, () => 0)
-
-  for (let index = 0; index < nodeCount; index += 1) {
-    if (incomingCount[index] === 0) {
-      queue.push(index)
-    }
-  }
-
-  let cursor = 0
-  while (cursor < queue.length) {
-    const current = queue[cursor]
-    cursor += 1
-
-    for (const next of outgoing[current]) {
-      levels[next] = Math.max(levels[next], levels[current] + 1)
-      incomingCount[next] -= 1
-      if (incomingCount[next] === 0) {
-        queue.push(next)
-      }
-    }
-  }
-
-  let fallbackLevel = Math.max(0, ...levels)
-  for (let index = 0; index < nodeCount; index += 1) {
-    if (incomingCount[index] > 0 && levels[index] === 0) {
-      fallbackLevel += 1
-      levels[index] = fallbackLevel
-    }
-  }
-
-  return levels
+  return calculateDirectedNodeLevels(nodeCount, links, ([from, , to]) => [from, to] as const)
 }
 
 function gridPosition(column: number, row: number, cellWidth: number, cellHeight: number): [number, number] {

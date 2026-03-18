@@ -1,5 +1,5 @@
 import type { GraphLinkTuple, GraphNodeTuple } from './model'
-import type { NodeDragState } from './interactionState'
+import type { NodeDragState } from './state/interactionState'
 
 export interface NodeDragPlan {
   positions: Map<number, [number, number]>

@@ -33,7 +33,7 @@ import {
   groupByCoordinate,
   detectCollisions,
   computeOffsetPlans,
-} from './overlap'
+} from './state/overlap'
 import {
   resolveNodeGroupMove,
 } from './nodePlacement'
@@ -46,7 +46,7 @@ import {
   areHighlightTargetsEqual,
   computeHighlightTargets,
   type HoveredSlotState,
-} from './highlightState'
+} from './state/highlightState'
 import {
   getFitViewForNodes,
   getMarqueeWorldRect,
@@ -58,7 +58,9 @@ import {
 } from './viewport'
 import { getVisibleGridStep } from './grid'
 import {
+  EDGE_DASH_CYCLE,
   computeEdgeRenderStyle,
+  getEdgeThicknessForZoom,
   computeNodeFrameStyle,
   renderPreviewSegments,
 } from './graphRendering'
@@ -71,7 +73,7 @@ import {
   type MarqueeState,
   type NodeDragState,
   type PanState,
-} from './interactionState'
+} from './state/interactionState'
 import {
   beginNodePointerInteraction,
   beginStagePointerInteraction,
@@ -111,10 +113,10 @@ import {
   setSpacePressed as setInteractionSpacePressed,
   type EditorInteractionActor,
   type EditorInteractionState,
-} from './editorInteractionMachine'
-import { areNodeRenderStatesEqual, buildEditorGraphViewState } from './editorViewState'
-import { GraphEditorConnection } from './editorConnection'
-import { GraphEditorNode } from './editorNode'
+} from './state/editorInteractionMachine'
+import { areNodeRenderStatesEqual, buildEditorGraphViewState } from './state/editorViewState'
+import { GraphEditorConnection } from './entities/editorConnection'
+import { GraphEditorNode } from './entities/editorNode'
 import { buildNodeDragPlan } from './nodeDragFlow'
 import {
   getChangedSlotTargetNodeIndexes,
@@ -128,9 +130,6 @@ import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from './layout'
 import { clamp } from './utils'
 
 const WORLD_PADDING = 160
-const EDGE_THICKNESS = 4
-const EDGE_MIN_SCREEN_PX = 2
-const EDGE_MAX_SCREEN_PX = 6
 const BACKGROUND_MIN_SCREEN_STEP = 18
 const MIN_ZOOM = 0.2
 const MAX_ZOOM = 2.5
@@ -138,7 +137,6 @@ const DRAG_THRESHOLD = 5
 const EDGE_ROUTE_BUDGET_MS = 4
 const EDGE_ROUTE_MAX_PER_FRAME = 8
 const VIEW_ANIMATION_MS = 220
-const DASH_CYCLE = 24
 const DASH_SPEED = 0.06
 const ALPHA_LERP_SPEED = 0.18
 const ALPHA_EPSILON = 0.005
@@ -1738,7 +1736,7 @@ export class GraphEditor {
     }
 
     const deltaMS = this.app.ticker.deltaMS
-    this.dashOffset = (this.dashOffset + DASH_SPEED * deltaMS) % DASH_CYCLE
+    this.dashOffset = (this.dashOffset + DASH_SPEED * deltaMS) % EDGE_DASH_CYCLE
 
     for (const [index] of this.edgeViews) {
       if (viewState.getEdgeFlags(index).animateDash) {
@@ -1961,7 +1959,7 @@ export class GraphEditor {
 
     const { anchorX, anchorY, currentX, currentY, relIndex, sourceSide, target } = this.slotDragState
     const color = relIndex >= 0 ? this.store.getRelationColor(relIndex) : 0x7bd0ff
-    const thickness = clamp(EDGE_THICKNESS, EDGE_MIN_SCREEN_PX / this.zoom, EDGE_MAX_SCREEN_PX / this.zoom)
+    const thickness = getEdgeThicknessForZoom(this.zoom)
     const alpha = target ? 0.8 : 0.5
 
     const source = { x: anchorX, y: anchorY, side: sourceSide }

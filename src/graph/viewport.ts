@@ -19,6 +19,14 @@ export interface WorldPoint {
   y: number
 }
 
+function createCenteredViewTarget(screen: ScreenSize): ViewTarget {
+  return {
+    viewX: screen.width / 2,
+    viewY: screen.height / 2,
+    zoom: 1,
+  }
+}
+
 export function screenToWorld(view: ViewState, screenX: number, screenY: number): WorldPoint {
   return {
     x: (screenX - view.viewX) / view.zoom,
@@ -65,11 +73,7 @@ export function getFitViewForNodes(params: {
   const { nodeIndexes, nodes, screen, getNodeWidth, getNodeHeight, minZoom, maxZoom, worldPadding } = params
 
   if (!nodeIndexes.length) {
-    return {
-      viewX: screen.width / 2,
-      viewY: screen.height / 2,
-      zoom: 1,
-    } satisfies ViewTarget
+    return createCenteredViewTarget(screen)
   }
 
   let minX = Infinity
@@ -91,11 +95,7 @@ export function getFitViewForNodes(params: {
   })
 
   if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
-    return {
-      viewX: screen.width / 2,
-      viewY: screen.height / 2,
-      zoom: 1,
-    } satisfies ViewTarget
+    return createCenteredViewTarget(screen)
   }
 
   const worldWidth = Math.max(1, maxX - minX + worldPadding * 2)

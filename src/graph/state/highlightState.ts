@@ -1,7 +1,6 @@
-import type { GraphLinkTuple } from './model'
-import type { SlotSide } from './linkSlots'
+import type { GraphLinkTuple } from '../model'
+import type { SlotSide } from '../linkSlots'
 import { buildEditorGraphViewState } from './editorViewState'
-import { getLinkNodeSet } from './utils'
 
 export interface HoveredSlotState {
   nodeIndex: number
@@ -41,21 +40,6 @@ function areNumberMapsEqual(left: Map<number, number>, right: Map<number, number
   }
 
   return true
-}
-
-export function getEffectiveSelectedNodeSet(
-  selectedNodes: Set<number>,
-  selectedNode: number | null,
-) {
-  if (selectedNodes.size) {
-    return new Set(selectedNodes)
-  }
-
-  if (selectedNode !== null) {
-    return new Set<number>([selectedNode])
-  }
-
-  return new Set<number>()
 }
 
 export function computeHighlightTargets(params: {
@@ -110,28 +94,6 @@ export function computeHighlightTargets(params: {
     connectedLinks,
     nodeAlphaTargets,
   } satisfies HighlightTargets
-}
-
-export function getAffectedNodeIndexesForHoveredLinkChange(
-  previousLink: number | null,
-  nextLink: number | null,
-  links: GraphLinkTuple[],
-) {
-  const affected = new Set<number>()
-
-  if (previousLink !== null) {
-    for (const nodeIndex of getLinkNodeSet(links[previousLink])) {
-      affected.add(nodeIndex)
-    }
-  }
-
-  if (nextLink !== null) {
-    for (const nodeIndex of getLinkNodeSet(links[nextLink])) {
-      affected.add(nodeIndex)
-    }
-  }
-
-  return affected
 }
 
 export function isSameHoveredSlot(

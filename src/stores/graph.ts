@@ -140,21 +140,47 @@ export const useGraphStore = defineStore('graph', () => {
     notify()
   }
 
-  function removeNode(editor: GraphEditor) {
-    if (selectedNodeIndex.value === null) return
+  function removeNodeIndexes(nodeIndexes: Iterable<number>, editor: GraphEditor) {
+    const indexes = Array.from(
+      new Set(
+        [...nodeIndexes].filter((index) => index >= 0 && index < graphStoreInstance.value.nodes.length),
+      ),
+    ).sort((left, right) => right - left)
+
+    if (indexes.length === 0) {
+      return
+    }
+
     if (editor.sliceActive) {
-      if (editor.removeSliceNode(selectedNodeIndex.value)) {
+      let removed = false
+      for (const index of indexes) {
+        removed = editor.removeSliceNode(index) || removed
+      }
+      if (removed) {
         syncEditorSelection(editor.getSelectionState())
         notify()
       }
       return
     }
+
     const s = graphStoreInstance.value
     snapshot()
-    s.removeNode(selectedNodeIndex.value)
+    for (const index of indexes) {
+      s.removeNode(index)
+    }
     editor.rebuild()
     syncEditorSelection(editor.getSelectionState())
     notify()
+  }
+
+  function removeNode(editor: GraphEditor) {
+    const selectedNodes = editor.getSelectedNodeSet()
+    if (selectedNodes.size > 0) {
+      removeNodeIndexes(selectedNodes, editor)
+      return
+    }
+    if (selectedNodeIndex.value === null) return
+    removeNodeIndexes([selectedNodeIndex.value], editor)
   }
 
   function removeLink(editor: GraphEditor) {
@@ -509,8 +535,14 @@ export const useGraphStore = defineStore('graph', () => {
   function deleteSelection(editor: GraphEditor) {
     if (selectedLinkIndex.value !== null) {
       removeLink(editor)
+      return
+    }
+
+    const selectedNodes = editor.getSelectedNodeSet()
+    if (selectedNodes.size > 0) {
+      removeNodeIndexes(selectedNodes, editor)
     } else if (selectedNodeIndex.value !== null) {
-      removeNode(editor)
+      removeNodeIndexes([selectedNodeIndex.value], editor)
     }
   }
 

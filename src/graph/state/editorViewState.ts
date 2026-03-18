@@ -1,7 +1,7 @@
-import type { SlotSide } from './linkSlots'
-import type { GraphLinkTuple } from './model'
-import type { SlotDragState } from './slotDrag'
-import { getLinkNodeSet } from './utils'
+import type { SlotSide } from '../linkSlots'
+import type { GraphLinkTuple } from '../model'
+import type { SlotDragState } from '../slotDrag'
+import { getLinkNodeSet } from '../utils'
 
 export interface HoveredSlotLike {
   nodeIndex: number

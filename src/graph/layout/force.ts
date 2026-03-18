@@ -1,4 +1,5 @@
-import { createSeededRandom, finalizeLayout } from './shared'
+import { createSeededRandom } from '../utils'
+import { finalizeLayout } from './shared'
 import type { GraphLayoutAlgorithmDefinition, GraphLayoutResult } from './types'
 
 export const forceLayout: GraphLayoutAlgorithmDefinition = {

@@ -1,15 +1,15 @@
 import { Container, Rectangle } from 'pixi.js'
-import type { SlotDragState } from './slotDrag'
-import type { ConnectorAssignment, LinkRole, SlotSide } from './linkSlots'
+import type { SlotDragState } from '../slotDrag'
+import type { ConnectorAssignment, LinkRole, SlotSide } from '../linkSlots'
 import {
   createNodeView,
   destroyNodeView,
   type CreateNodeViewParams,
   type NodeView,
-} from './graphScene'
-import type { GraphLinkTuple, GraphNodeTuple } from './model'
-import { NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH } from './model'
-import { clamp } from './utils'
+} from '../graphScene'
+import type { GraphLinkTuple, GraphNodeTuple } from '../model'
+import { NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH } from '../model'
+import { clamp } from '../utils'
 import {
   GraphEditorSlots,
   type GraphEditorNodeRenderParams,

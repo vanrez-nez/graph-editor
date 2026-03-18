@@ -9,7 +9,7 @@ const EDGE_MAX_SCREEN_PX = 6
 const EDGE_DIM_ALPHA = 0.25
 const DASH_LENGTH = 14
 const DASH_GAP = 10
-const DASH_CYCLE = DASH_LENGTH + DASH_GAP
+export const EDGE_DASH_CYCLE = DASH_LENGTH + DASH_GAP
 const EMPTY_SLOT_COLOR = 0x334557
 
 export interface NodeFrameStyle {
@@ -157,14 +157,18 @@ export function computeEdgeRenderStyle(params: {
   const { zoom, relationColor, isHighlighted, isHovered, isDimmed, dashed } = params
   const isActive = isHighlighted || isHovered
   const color = isDimmed ? APP_COLORS.edgeDimmed : relationColor
-  const baseThickness = isHighlighted || isHovered ? EDGE_THICKNESS + 2 : EDGE_THICKNESS
 
   return {
     color,
     alpha: isDimmed ? EDGE_DIM_ALPHA : 1,
     dashed,
-    thickness: clamp(baseThickness, EDGE_MIN_SCREEN_PX / zoom, EDGE_MAX_SCREEN_PX / zoom),
+    thickness: getEdgeThicknessForZoom(zoom, isActive),
   } satisfies EdgeRenderStyle
+}
+
+export function getEdgeThicknessForZoom(zoom: number, isActive = false) {
+  const baseThickness = isActive ? EDGE_THICKNESS + 2 : EDGE_THICKNESS
+  return clamp(baseThickness, EDGE_MIN_SCREEN_PX / zoom, EDGE_MAX_SCREEN_PX / zoom)
 }
 
 export function renderEdgeSegments(
@@ -316,7 +320,7 @@ function drawDashedAxisAlignedSegment(
   const dir = isVertical ? (dy > 0 ? 1 : -1) : (dx > 0 ? 1 : -1)
 
   let travelled = 0
-  const startPhase = ((cumulativeDistance - dashOffset) % DASH_CYCLE + DASH_CYCLE) % DASH_CYCLE
+  const startPhase = ((cumulativeDistance - dashOffset) % EDGE_DASH_CYCLE + EDGE_DASH_CYCLE) % EDGE_DASH_CYCLE
 
   let phase = startPhase
   while (travelled < segLength) {
@@ -343,7 +347,7 @@ function drawDashedAxisAlignedSegment(
     }
 
     travelled += step
-    phase = (phase + step) % DASH_CYCLE
+    phase = (phase + step) % EDGE_DASH_CYCLE
   }
 
   return cumulativeDistance + segLength

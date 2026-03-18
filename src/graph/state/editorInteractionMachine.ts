@@ -4,7 +4,7 @@ import {
   type NodeDragState,
   type PanState,
 } from './interactionState'
-import type { SlotDragState } from './slotDrag'
+import type { SlotDragState } from '../slotDrag'
 import type { HoveredSlotLike } from './editorViewState'
 import { isSameHoveredSlot } from './highlightState'
 
@@ -740,14 +740,6 @@ export function canHoverInteractionTarget(state: EditorInteractionState, target:
   return getResolvedMachineUiPolicy(state).hoverTargets[target]
 }
 
-export function getNodeSlotInteractivity(state: EditorInteractionState, slotsActive: boolean) {
-  const ui = getResolvedMachineUiPolicy(state)
-  return {
-    slotsVisible: slotsActive && ui.slotVisualsVisible,
-    slotHitAreasActive: slotsActive && ui.slotHitAreasActive,
-  }
-}
-
 export function resolveInteractionUiState(state: EditorInteractionState): EditorInteractionUiState {
   const { cursor, slotVisualsVisible, slotHitAreasActive, hoverTargets } = getResolvedMachineUiPolicy(state)
   return { cursor, slotVisualsVisible, slotHitAreasActive, hoverTargets }
@@ -763,14 +755,6 @@ export function shouldClearSelectionOnPanPointerUp(state: EditorInteractionState
 
 export function setSpacePressed(actor: EditorInteractionActor, value: boolean) {
   actor.send({ type: value ? 'press.space' : 'release.space' })
-}
-
-export function isSpacePressed(state: EditorInteractionState) {
-  return state.context.spacePressed
-}
-
-export function getCursorForInteractionState(state: EditorInteractionState) {
-  return getResolvedMachineUiPolicy(state).cursor
 }
 
 export function isShortcutAllowedForInteraction(state: EditorInteractionState, shortcutId: string) {

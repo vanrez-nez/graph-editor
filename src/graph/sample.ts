@@ -3,6 +3,7 @@ import {
   DEFAULT_RELATION_COLORS,
   createDefaultConnectorColors,
 } from '../constants/colors'
+import { createSeededRandom } from './utils'
 
 export function createEmptyGraph(): ReadableGraphData {
   return {
@@ -37,7 +38,7 @@ export function createSampleGraph(): ReadableGraphData {
   const startY = -Math.floor((rows * cellHeight) / 2)
   const jitterX = 180
   const jitterY = 110
-  const random = createMulberry32(0x1d1e500)
+  const random = createSeededRandom(0x1d1e500)
 
   const slots = Array.from({ length: columns * rows }, (_, slotIndex) => slotIndex)
   shuffleInPlace(slots, random)
@@ -98,17 +99,6 @@ export function createSampleGraph(): ReadableGraphData {
       snapOn: true,
       io: createDefaultConnectorColors(),
     },
-  }
-}
-
-function createMulberry32(seed: number) {
-  let value = seed >>> 0
-
-  return function nextRandom() {
-    value += 0x6d2b79f5
-    let result = Math.imul(value ^ (value >>> 15), value | 1)
-    result ^= result + Math.imul(result ^ (result >>> 7), result | 61)
-    return ((result ^ (result >>> 14)) >>> 0) / 4294967296
   }
 }
 

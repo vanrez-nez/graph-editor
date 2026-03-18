@@ -2,30 +2,31 @@ import { Rectangle } from 'pixi.js'
 import type { GraphNodeTuple } from './model'
 import { intersectsRect } from './nodePlacement'
 
+function collectSelectionRelatedIndexes(
+  selectedNodes: Set<number>,
+  getRelatedIndexes: (nodeIndex: number) => Set<number>,
+) {
+  const related = new Set<number>()
+  for (const nodeIndex of selectedNodes) {
+    for (const relatedIndex of getRelatedIndexes(nodeIndex)) {
+      related.add(relatedIndex)
+    }
+  }
+  return related
+}
+
 export function getConnectedNodesForSelection(
   selectedNodes: Set<number>,
   getConnectedNodeSet: (nodeIndex: number) => Set<number>,
 ) {
-  const connected = new Set<number>()
-  for (const nodeIndex of selectedNodes) {
-    for (const connectedIndex of getConnectedNodeSet(nodeIndex)) {
-      connected.add(connectedIndex)
-    }
-  }
-  return connected
+  return collectSelectionRelatedIndexes(selectedNodes, getConnectedNodeSet)
 }
 
 export function getConnectedLinksForSelection(
   selectedNodes: Set<number>,
   getConnectedLinkSet: (nodeIndex: number) => Set<number>,
 ) {
-  const connected = new Set<number>()
-  for (const nodeIndex of selectedNodes) {
-    for (const linkIndex of getConnectedLinkSet(nodeIndex)) {
-      connected.add(linkIndex)
-    }
-  }
-  return connected
+  return collectSelectionRelatedIndexes(selectedNodes, getConnectedLinkSet)
 }
 
 export function getMarqueeSelection(params: {

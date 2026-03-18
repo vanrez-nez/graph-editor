@@ -1,15 +1,15 @@
 import { Container, Rectangle } from 'pixi.js'
-import { renderEdgeSegments, type EdgeRenderStyle } from './graphRendering'
+import { renderEdgeSegments, type EdgeRenderStyle } from '../graphRendering'
 import {
   createEdgeView,
   destroyEdgeView,
   type CreateEdgeViewParams,
   type EdgeView,
-} from './graphScene'
-import { routeEdgeSegments, type EdgeEndpoint } from './edgeRouting'
-import { createEdgeHitArea } from './edgeHitArea'
-import type { GraphNodeTuple } from './model'
-import { applyOffsetPlans } from './overlap'
+} from '../graphScene'
+import { routeEdgeSegments, type EdgeEndpoint } from '../edgeRouting'
+import { createEdgeHitArea } from '../edgeHitArea'
+import type { GraphNodeTuple } from '../model'
+import { applyOffsetPlans } from '../state/overlap'
 
 type EdgeOffsetPlan = Parameters<typeof applyOffsetPlans>[1][number]
 

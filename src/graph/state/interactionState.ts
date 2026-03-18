@@ -1,4 +1,4 @@
-import type { GraphNodeTuple } from './model'
+import type { GraphNodeTuple } from '../model'
 
 export interface NodeDragState {
   nodeIndex: number
@@ -108,40 +108,6 @@ export function createNodeDragState(params: {
     ),
     moved: false,
   } satisfies NodeDragState
-}
-
-export function getCanvasCursor(params: {
-  slotDragMoved: boolean
-  dragMoved: boolean
-  panMoved: boolean
-  hasMarquee: boolean
-  hasDrag: boolean
-  hasPan: boolean
-  spacePressed: boolean
-}) {
-  const { slotDragMoved, dragMoved, panMoved, hasMarquee, hasDrag, hasPan, spacePressed } = params
-
-  if (slotDragMoved) {
-    return 'crosshair'
-  }
-
-  if (dragMoved || panMoved) {
-    return 'grabbing'
-  }
-
-  if (hasMarquee) {
-    return 'crosshair'
-  }
-
-  if (hasDrag) {
-    return 'grab'
-  }
-
-  if (hasPan || spacePressed) {
-    return 'grab'
-  }
-
-  return 'default'
 }
 
 export function resolveNodeSelectionForDrag(params: {

@@ -3,7 +3,7 @@ import { runGraphLayoutAlgorithm } from './layout'
 import type { GraphLayoutInput } from './layout/types'
 import type { LinkEndpointTuple } from './linkSlots'
 
-export interface SliceGraphData {
+interface SliceGraphData {
   rootNodeIndexes: number[]
   visibleNodeIndexes: number[]
   visibleNodeSet: Set<number>
@@ -13,7 +13,7 @@ export interface SliceGraphData {
   incoming: number[][]
 }
 
-export interface SliceDocumentData {
+interface SliceDocumentData {
   data: GraphData
   rootLocalNodeIndexes: number[]
   localToGlobalNodeIndexes: number[]
@@ -21,7 +21,7 @@ export interface SliceDocumentData {
   originalVisibleGlobalLinkIndexes: number[]
 }
 
-export function buildSliceGraph(params: {
+function buildSliceGraph(params: {
   rootNodeIndexes: number[]
   nodes: GraphNodeTuple[]
   links: GraphLinkTuple[]
@@ -195,7 +195,7 @@ export function mergeSliceDocumentIntoStore(params: {
     return nextIndex
   })
 
-  const nextNodes = keptNodeIndexes.map((globalIndex) => {
+  const nextNodes: GraphNodeTuple[] = keptNodeIndexes.map((globalIndex) => {
     const localIndex = localToGlobalNodeIndexes.indexOf(globalIndex)
     if (localIndex >= 0) {
       const sliceNode = sliceStore.nodes[localIndex]
@@ -256,7 +256,7 @@ export function mergeSliceDocumentIntoStore(params: {
   return changed
 }
 
-export function buildSlicePositions(params: {
+function buildSlicePositions(params: {
   nodeIndexes: number[]
   linkIndexes: number[]
   nodes: GraphNodeTuple[]

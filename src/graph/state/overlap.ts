@@ -1,5 +1,5 @@
-import { areRouteSegmentsClear, getRouteObstacles, ROUTE_PADDING } from './edgeRouting'
-import type { GraphNodeTuple } from './model'
+import { areRouteSegmentsClear, getRouteObstacles, ROUTE_PADDING } from '../edgeRouting'
+import type { GraphNodeTuple } from '../model'
 
 const OVERLAP_GAP = 7
 const COORD_TOLERANCE = 3
