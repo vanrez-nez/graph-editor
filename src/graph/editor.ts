@@ -322,23 +322,15 @@ export class GraphEditor {
   }
 
   selectAllNodes() {
-    this.selectedNodes.clear()
     const visibleNodeIndexes = this.getVisibleNodeIndexes()
-    for (const index of visibleNodeIndexes) {
-      this.selectedNodes.add(index)
-    }
-
-    this.store.setLinkSelection(null)
-    this.store.setNodeSelection(visibleNodeIndexes.length ? visibleNodeIndexes[visibleNodeIndexes.length - 1] : null)
-    this.refreshHighlights()
-    this.callbacks.onSelectionChange?.()
+    this.applyNodeSelection(
+      visibleNodeIndexes,
+      visibleNodeIndexes.length ? visibleNodeIndexes[visibleNodeIndexes.length - 1] : null,
+    )
   }
 
   clearSelection() {
-    this.selectedNodes.clear()
-    this.store.clearSelection()
-    this.refreshHighlights()
-    this.callbacks.onSelectionChange?.()
+    this.clearSelectionState()
   }
 
   openSlice(nodeIndexes: number[]) {
@@ -355,14 +347,7 @@ export class GraphEditor {
     this.stopViewAnimation()
     this.cancelPendingViewSync()
     this.resetInteractionState()
-    this.selectedNodes.clear()
-    for (const nodeIndex of rootNodeIndexes) {
-      if (this.store.nodes[nodeIndex]) {
-        this.selectedNodes.add(nodeIndex)
-      }
-    }
-    this.store.setLinkSelection(null)
-    this.store.setNodeSelection(rootNodeIndexes[rootNodeIndexes.length - 1] ?? null)
+    this.applyNodeSelection(rootNodeIndexes, rootNodeIndexes[rootNodeIndexes.length - 1] ?? null, false)
     const nextSlice = buildSliceGraph({
       rootNodeIndexes,
       nodes: this.store.nodes,
@@ -653,11 +638,7 @@ export class GraphEditor {
         titleStyle: TITLE_STYLE,
         onContextMenu: (event) => {
           this.stopViewAnimation()
-          this.selectedNodes.clear()
-          this.selectedNodes.add(index)
-          this.store.setNodeSelection(index)
-          this.refreshHighlights()
-          this.callbacks.onSelectionChange?.()
+          this.applyNodeSelection([index], index)
 
           const rect = this.app.canvas.getBoundingClientRect()
           this.callbacks.onNodeContextMenu?.({
@@ -717,10 +698,7 @@ export class GraphEditor {
         },
         onPointerDown: (event) => {
           event.stopPropagation()
-          this.selectedNodes.clear()
-          this.store.setLinkSelection(index)
-          this.refreshHighlights()
-          this.callbacks.onSelectionChange?.()
+          this.applyLinkSelection(index)
         },
         onDoubleTap: (event) => {
           event.stopPropagation()
@@ -899,13 +877,7 @@ export class GraphEditor {
       index,
       shiftKey: event.shiftKey,
     })
-    this.selectedNodes.clear()
-    for (const nodeIndex of selection.selectedNodes) {
-      this.selectedNodes.add(nodeIndex)
-    }
-    this.store.setNodeSelection(selection.selectedNodeIndex)
-    this.refreshHighlights()
-    this.callbacks.onSelectionChange?.()
+    this.applyNodeSelection(selection.selectedNodes, selection.selectedNodeIndex)
 
     const worldPoint = this.screenToWorld(event.global.x, event.global.y)
     this.dragState = createNodeDragState({
@@ -947,10 +919,7 @@ export class GraphEditor {
       : (this.store.relationTypes[0] ? 0 : -1)
 
     if (linkIndex !== null) {
-      this.selectedNodes.clear()
-      this.store.setLinkSelection(linkIndex)
-      this.refreshHighlights()
-      this.callbacks.onSelectionChange?.()
+      this.applyLinkSelection(linkIndex)
     }
 
     this.slotDragState = createSlotDragState({
@@ -1051,10 +1020,7 @@ export class GraphEditor {
     }
 
     if (!event.shiftKey) {
-      this.selectedNodes.clear()
-      this.store.clearSelection()
-      this.refreshHighlights()
-      this.callbacks.onSelectionChange?.()
+      this.clearSelectionState()
     }
 
     this.marqueeState = createMarqueeState(
@@ -1239,10 +1205,7 @@ export class GraphEditor {
     if (this.panState && event.pointerId === this.panState.pointerId) {
       if (!this.panState.moved) {
         if (!this.spacePressed) {
-          this.selectedNodes.clear()
-          this.store.clearSelection()
-          this.refreshHighlights()
-          this.callbacks.onSelectionChange?.()
+          this.clearSelectionState()
         }
       }
       this.panState = null
@@ -1253,11 +1216,12 @@ export class GraphEditor {
       if (this.marqueeState.moved) {
         this.applyMarqueeSelection(true)
       } else {
-        this.selectedNodes.clear()
-        for (const nodeIndex of this.marqueeState.baseSelection) {
-          this.selectedNodes.add(nodeIndex)
-        }
-        this.refreshHighlights()
+        const baseSelection = [...this.marqueeState.baseSelection]
+        this.applyNodeSelection(
+          baseSelection,
+          baseSelection.length ? baseSelection[baseSelection.length - 1] : null,
+          false,
+        )
       }
       this.marqueeState = null
       this.marqueeOverlay.clear()
@@ -1476,6 +1440,7 @@ export class GraphEditor {
     this.refreshBackground()
     this.refreshVisibility()
 
+    // Zoom-level detail only affects label presentation; it must never change selection state.
     const nextDetailMode = TITLE_SCALE_LEVELS.findIndex(([threshold]) => this.zoom >= threshold)
     if (nextDetailMode !== this.detailMode) {
       this.detailMode = nextDetailMode
@@ -1539,19 +1504,7 @@ export class GraphEditor {
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
 
-    this.store.setLinkSelection(null)
-    this.store.setNodeSelection(null)
-
-    this.selectedNodes.clear()
-    for (const nodeIndex of selection) {
-      this.selectedNodes.add(nodeIndex)
-    }
-
-    this.store.setNodeSelection(lastSelected)
-    this.refreshHighlights()
-    if (notify) {
-      this.callbacks.onSelectionChange?.()
-    }
+    this.applyNodeSelection(selection, lastSelected, notify)
   }
 
   private drawMarquee() {
@@ -2025,10 +1978,7 @@ export class GraphEditor {
     const nextIndex = (this.slotSelectionCycle.get(cycleKey) ?? 0) % assignments.length
     const assignment = assignments[nextIndex]
     this.slotSelectionCycle.set(cycleKey, (nextIndex + 1) % assignments.length)
-    this.selectedNodes.clear()
-    this.store.setLinkSelection(assignment.linkIndex)
-    this.refreshHighlights()
-    this.callbacks.onSelectionChange?.()
+    this.applyLinkSelection(assignment.linkIndex)
   }
 
   private drawDragPreview() {
@@ -2130,9 +2080,10 @@ export class GraphEditor {
       )
     }
 
-    this.selectedNodes.clear()
     if (resultingLinkIndex !== null) {
-      this.store.setLinkSelection(resultingLinkIndex)
+      this.applyLinkSelection(resultingLinkIndex, false)
+    } else {
+      this.clearSelectionState(false)
     }
     this.rebuildEdges()
     this.refreshHighlights()
@@ -2371,14 +2322,43 @@ export class GraphEditor {
     )
   }
 
-  setSingleNodeSelection(index: number | null) {
+  private applyNodeSelection(
+    nodeIndexes: Iterable<number>,
+    selectedNodeIndex: number | null,
+    notify = true,
+  ) {
     this.selectedNodes.clear()
-    this.store.setLinkSelection(null)
-    this.store.setNodeSelection(index)
-    if (index !== null) {
-      this.selectedNodes.add(index)
+    for (const nodeIndex of nodeIndexes) {
+      this.selectedNodes.add(nodeIndex)
     }
+    this.store.setLinkSelection(null)
+    this.store.setNodeSelection(selectedNodeIndex)
     this.refreshHighlights()
+    if (notify) {
+      this.callbacks.onSelectionChange?.()
+    }
+  }
+
+  private applyLinkSelection(linkIndex: number | null, notify = true) {
+    this.selectedNodes.clear()
+    this.store.setLinkSelection(linkIndex)
+    this.refreshHighlights()
+    if (notify) {
+      this.callbacks.onSelectionChange?.()
+    }
+  }
+
+  private clearSelectionState(notify = true) {
+    this.selectedNodes.clear()
+    this.store.clearSelection()
+    this.refreshHighlights()
+    if (notify) {
+      this.callbacks.onSelectionChange?.()
+    }
+  }
+
+  setSingleNodeSelection(index: number | null) {
+    this.applyNodeSelection(index === null ? [] : [index], index, false)
   }
 
   getNodeLayoutSize(index: number) {

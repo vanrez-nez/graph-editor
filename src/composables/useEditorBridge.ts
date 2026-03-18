@@ -176,7 +176,7 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
       onSelectionChange: () => {
         closeNodeMenu()
         graphStore.clearSnapshotField()
-        graphStore.notify()
+        graphStore.refresh()
         updateSelectionStatus(ed)
       },
       onGraphChange: () => {

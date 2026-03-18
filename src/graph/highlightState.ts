@@ -63,16 +63,24 @@ export function computeHighlightTargets(params: {
     : selectedLink !== null
       ? getLinkNodeSet(links[selectedLink])
       : new Set<number>()
+  const hoveredLinkNodes = hoveredLink !== null
+    ? getLinkNodeSet(links[hoveredLink])
+    : new Set<number>()
   const connectedLinks = selectedNodes.size
     ? getConnectedLinksForSelection(selectedNodes)
     : new Set<number>()
+  const hasNodeDimmingContext = selectedLink !== null || hoveredLink !== null
 
   const nodeAlphaTargets = new Map<number, number>()
   for (const index of nodeIndexes) {
     const isSelected = selectedNodes.has(index)
     const isConnected = connectedNodes.has(index)
     const isHovered = hoveredNode === index
-    nodeAlphaTargets.set(index, !hasContext || isSelected || isConnected || isHovered ? 1 : dimNodeAlpha)
+    const isHoverLinked = hoveredLinkNodes.has(index)
+    nodeAlphaTargets.set(
+      index,
+      !hasNodeDimmingContext || isSelected || isConnected || isHovered || isHoverLinked ? 1 : dimNodeAlpha,
+    )
   }
 
   const edgeAlphaTargets = new Map<number, number>()

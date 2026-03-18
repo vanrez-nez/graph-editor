@@ -130,6 +130,11 @@ export const useGraphStore = defineStore('graph', () => {
     persist()
   }
 
+  function refresh() {
+    syncSelectionState()
+    triggerRef(graphStoreInstance)
+  }
+
   // Getters (delegate to instance)
   function getStore() { return graphStoreInstance.value }
 
@@ -246,17 +251,17 @@ export const useGraphStore = defineStore('graph', () => {
 
   function setNodeSelection(index: number | null) {
     graphStoreInstance.value.setNodeSelection(index!)
-    notify()
+    refresh()
   }
 
   function setLinkSelection(index: number) {
     graphStoreInstance.value.setLinkSelection(index)
-    notify()
+    refresh()
   }
 
   function clearSelection() {
     graphStoreInstance.value.clearSelection()
-    notify()
+    refresh()
   }
 
   function setSnap(enabled: boolean, size: number) {
@@ -573,5 +578,6 @@ export const useGraphStore = defineStore('graph', () => {
     markClean,
     deleteSelection,
     notify,
+    refresh,
   }
 })
