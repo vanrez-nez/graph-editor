@@ -143,6 +143,7 @@ const ALPHA_EPSILON = 0.005
 const DIM_NODE_ALPHA = 0.35
 const EDGE_HIT_TOLERANCE = 10
 const DRAG_REROUTE_PADDING = 24
+const BULK_SELECTION_EDGE_CONTEXT_THRESHOLD = 120
 
 const TITLE_STYLE = new TextStyle({
   fontFamily: 'Menlo, Monaco, Consolas, monospace',
@@ -229,6 +230,7 @@ export class GraphEditor {
   private overlapDirty = false
   private dashOffset = 0
   private readonly nodeAlphaTargets = new Map<number, number>()
+  private edgeSelectionContextNeutral = true
 
   constructor(app: Application, store: GraphStore, callbacks: EditorCallbacks = {}) {
     this.app = app
@@ -636,11 +638,19 @@ export class GraphEditor {
 
   refreshHighlights() {
     const selectedNodes = this.getSelectedNodeSet()
+    const selectedLink = getInteractionSelectedLink(this.interactionState)
+    const hoveredLink = this.hoveredLink
+    const disableSelectionEdgeContext = this.shouldDisableSelectionEdgeContext(
+      selectedNodes,
+      selectedLink,
+      hoveredLink,
+    )
     const targets = computeHighlightTargets({
       selectedNodes,
-      selectedLink: getInteractionSelectedLink(this.interactionState),
-      hoveredLink: this.hoveredLink,
+      selectedLink,
+      hoveredLink,
       hoveredNode: this.hoveredNode,
+      disableSelectionEdgeContext,
       links: this.store.links,
       nodeIndexes: this.nodeViews.keys(),
       dimNodeAlpha: DIM_NODE_ALPHA,
@@ -652,9 +662,14 @@ export class GraphEditor {
       this.redrawNodeFrame(index)
       this.nodeAlphaTargets.set(index, targets.nodeAlphaTargets.get(index) ?? 1)
     }
-    for (const index of this.edgeViews.keys()) {
-      this.redrawEdge(index)
+
+    const shouldRedrawEdges = !disableSelectionEdgeContext || !this.edgeSelectionContextNeutral
+    if (shouldRedrawEdges) {
+      for (const index of this.edgeViews.keys()) {
+        this.redrawEdge(index)
+      }
     }
+    this.edgeSelectionContextNeutral = disableSelectionEdgeContext
   }
 
   destroy() {
@@ -790,7 +805,11 @@ export class GraphEditor {
 
       this.edgeViews.set(index, connection)
       connection.attachTo(this.edgeLayer)
-      this.enqueueEdgeRoute(index)
+      if (this.shouldProcessEdge(index)) {
+        this.enqueueEdgeRoute(index)
+      } else {
+        connection.setVisible(false)
+      }
     }
   }
 
@@ -849,6 +868,11 @@ export class GraphEditor {
       return
     }
 
+    if (!this.shouldProcessEdge(index)) {
+      connection.setVisible(false)
+      return
+    }
+
     const [fromIndex, relIndex, toIndex] = link
     const fromNode = this.store.nodes[fromIndex]
     const toNode = this.store.nodes[toIndex]
@@ -890,7 +914,7 @@ export class GraphEditor {
         source: sourceSlot,
         target: targetSlot,
         nodes: routeNodes.nodes,
-        linkCount: this.getVisibleLinkIndexes().length,
+        linkCount: this.store.links.length,
         getNodeHeight: (nodeIndex) => routeNodes.getNodeHeight(nodeIndex),
       })
     }
@@ -1641,6 +1665,9 @@ export class GraphEditor {
       }
 
       this.queuedEdgeSet.delete(index)
+      if (!this.shouldProcessEdge(index)) {
+        continue
+      }
       this.redrawEdge(index, true)
       processed += 1
 
@@ -1671,7 +1698,7 @@ export class GraphEditor {
         break
 
       case 'build': {
-        state.registry = buildSegmentRegistry(this.edgeViews)
+        state.registry = buildSegmentRegistry(this.getRenderableEdgeViews())
         const { hGroups, vGroups } = groupByCoordinate(state.registry, 2)
         state.hGroups = hGroups
         state.vGroups = vGroups
@@ -1798,13 +1825,7 @@ export class GraphEditor {
   }
 
   private refreshVisibility() {
-    const visibleWorld = getVisibleWorldBounds(this.getViewState(), this.app.screen)
-    const padded = new Rectangle(
-      visibleWorld.x - WORLD_PADDING,
-      visibleWorld.y - WORLD_PADDING,
-      visibleWorld.width + WORLD_PADDING * 2,
-      visibleWorld.height + WORLD_PADDING * 2,
-    )
+    const padded = this.getPaddedVisibleWorldBounds()
 
     for (const [index, view] of this.nodeViews) {
       const [x, y] = this.getNodePosition(index)
@@ -1812,8 +1833,12 @@ export class GraphEditor {
       view.setVisible(visible)
     }
 
-    for (const [, view] of this.edgeViews) {
-      view.setVisible(view.intersects(padded))
+    for (const [index, view] of this.edgeViews) {
+      const visible = this.shouldProcessEdge(index, padded)
+      view.setVisible(visible)
+      if (visible && !view.hasSegments()) {
+        this.enqueueEdgeRoute(index)
+      }
     }
 
     if (this.hoveredSlot !== null) {
@@ -2244,13 +2269,18 @@ export class GraphEditor {
   }
 
   private getEditorGraphViewState(state: EditorInteractionState = this.interactionState) {
+    const selectedNodes = this.getSelectedNodeSetForState(state)
+    const selectedLink = getInteractionSelectedLink(state)
+    const hoveredLink = getInteractionHoveredLink(state)
+
     return buildEditorGraphViewState({
-      selectedNodes: this.getSelectedNodeSetForState(state),
-      selectedLink: getInteractionSelectedLink(state),
+      selectedNodes,
+      selectedLink,
       hoveredNode: getInteractionHoveredNode(state),
-      hoveredLink: getInteractionHoveredLink(state),
+      hoveredLink,
       hoveredSlot: getInteractionHoveredSlot(state),
       slotDrag: getSlotDragState(state),
+      disableSelectionEdgeContext: this.shouldDisableSelectionEdgeContext(selectedNodes, selectedLink, hoveredLink),
       getNodeIndexAtPoint: (worldX, worldY, excludeNodeIndex) =>
         this.getNodeIndexAtExpandedBoundsPoint(worldX, worldY, excludeNodeIndex),
       links: this.store.links,
@@ -2261,11 +2291,14 @@ export class GraphEditor {
 
   private getHighlightTargetsForState(state: EditorInteractionState) {
     const selectedNodes = this.getSelectedNodeSetForState(state)
+    const selectedLink = getInteractionSelectedLink(state)
+    const hoveredLink = getInteractionHoveredLink(state)
     return computeHighlightTargets({
       selectedNodes,
-      selectedLink: getInteractionSelectedLink(state),
-      hoveredLink: getInteractionHoveredLink(state),
+      selectedLink,
+      hoveredLink,
       hoveredNode: getInteractionHoveredNode(state),
+      disableSelectionEdgeContext: this.shouldDisableSelectionEdgeContext(selectedNodes, selectedLink, hoveredLink),
       links: this.store.links,
       nodeIndexes: this.nodeViews.keys(),
       dimNodeAlpha: DIM_NODE_ALPHA,
@@ -2404,6 +2437,80 @@ export class GraphEditor {
     })
     this.connectorAssignments.set(nodeIndex, resolved)
     return resolved
+  }
+
+  private getPaddedVisibleWorldBounds() {
+    const visibleWorld = getVisibleWorldBounds(this.getViewState(), this.app.screen)
+    return new Rectangle(
+      visibleWorld.x - WORLD_PADDING,
+      visibleWorld.y - WORLD_PADDING,
+      visibleWorld.width + WORLD_PADDING * 2,
+      visibleWorld.height + WORLD_PADDING * 2,
+    )
+  }
+
+  private isNodeInBounds(nodeIndex: number, bounds: Rectangle) {
+    const view = this.nodeViews.get(nodeIndex)
+    if (!view) {
+      return false
+    }
+
+    const [x, y] = this.getNodePosition(nodeIndex)
+    return view.intersects(bounds, x, y)
+  }
+
+  private doesLinkEndpointBoundsIntersect(linkIndex: number, bounds: Rectangle) {
+    const link = this.store.links[linkIndex]
+    if (!link) {
+      return false
+    }
+
+    return (
+      this.isNodeInBounds(link[0], bounds) ||
+      this.isNodeInBounds(link[2], bounds)
+    )
+  }
+
+  private shouldProcessEdge(index: number, bounds = this.getPaddedVisibleWorldBounds()) {
+    const connection = this.edgeViews.get(index)
+    if (!connection) {
+      return false
+    }
+
+    const selectedLink = getInteractionSelectedLink(this.interactionState)
+    const draggedLinkIndex = this.slotDragState?.linkIndex ?? null
+    if (selectedLink === index || this.hoveredLink === index || draggedLinkIndex === index) {
+      return true
+    }
+
+    if (connection.hasSegments() && connection.intersects(bounds)) {
+      return true
+    }
+
+    return this.doesLinkEndpointBoundsIntersect(index, bounds)
+  }
+
+  private getRenderableEdgeViews() {
+    const renderable = new Map<number, GraphEditorConnection>()
+    for (const [index, view] of this.edgeViews) {
+      if (!view.isVisible() || !view.hasSegments()) {
+        continue
+      }
+      renderable.set(index, view)
+    }
+    return renderable
+  }
+
+  private shouldDisableSelectionEdgeContext(
+    selectedNodes: Set<number>,
+    selectedLink: number | null,
+    hoveredLink: number | null,
+  ) {
+    return (
+      selectedLink === null &&
+      hoveredLink === null &&
+      selectedNodes.size >= BULK_SELECTION_EDGE_CONTEXT_THRESHOLD
+    )
   }
 
   private getRenderedSlotCount(nodeIndex: number, sideIndex: number, assignments: ConnectorAssignment[]) {

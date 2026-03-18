@@ -20,3 +20,31 @@ export function formatTimeAgo(epochMs: number): string {
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
   return dtf.format(epochMs)
 }
+
+export interface BlockingOverlayController {
+  showBlockingOverlay: (title: string, message: string) => void
+  hideBlockingOverlay: () => void
+}
+
+export function nextPaint() {
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve())
+    })
+  })
+}
+
+export async function runBlockingOverlayTask<T>(
+  overlay: BlockingOverlayController,
+  title: string,
+  message: string,
+  task: () => T | Promise<T>,
+) {
+  overlay.showBlockingOverlay(title, message)
+  await nextPaint()
+  try {
+    return await task()
+  } finally {
+    overlay.hideBlockingOverlay()
+  }
+}

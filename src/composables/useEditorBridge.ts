@@ -6,6 +6,7 @@ import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
 import { useShortcuts } from './useShortcuts'
 import type { ShortcutActions } from '../shortcuts/types'
+import { runBlockingOverlayTask } from '../utils'
 
 export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   const graphStore = useGraphStore()
@@ -86,6 +87,14 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     })
   }
 
+  function shouldUseBlockingOverlayForSelection(count: number) {
+    return count >= 120
+  }
+
+  async function runBlockingGraphTask(title: string, message: string, task: () => void) {
+    await runBlockingOverlayTask(ui, title, message, task)
+  }
+
   const actions: ShortcutActions = {
     'undo': {
       onPress: () => {
@@ -127,9 +136,24 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     'delete': {
       onPress: () => {
         if (!editor.value) return
-        graphStore.deleteSelection(editor.value)
-        updateSelectionStatus(editor.value)
-        updateGraphSummary()
+        const ed = editor.value
+        const selectedCount = ed.getSelectedNodeSet().size
+        if (!shouldUseBlockingOverlayForSelection(selectedCount)) {
+          graphStore.deleteSelection(ed)
+          updateSelectionStatus(ed)
+          updateGraphSummary()
+          return
+        }
+
+        void runBlockingGraphTask(
+          'Deleting Selection',
+          `Removing ${selectedCount} nodes and rebuilding the graph.`,
+          () => {
+            graphStore.deleteSelection(ed)
+            updateSelectionStatus(ed)
+            updateGraphSummary()
+          },
+        )
       },
     },
     'pan': {
@@ -155,7 +179,23 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     },
     'select-all': {
       onPress: () => {
-        editor.value?.selectAllNodes()
+        if (!editor.value) return
+        const ed = editor.value
+        const nodeCount = ed.getStore().nodes.length
+        if (!shouldUseBlockingOverlayForSelection(nodeCount)) {
+          ed.selectAllNodes()
+          updateSelectionStatus(ed)
+          return
+        }
+
+        void runBlockingGraphTask(
+          'Selecting Nodes',
+          `Selecting ${nodeCount} nodes.`,
+          () => {
+            ed.selectAllNodes()
+            updateSelectionStatus(ed)
+          },
+        )
       },
     },
   }
@@ -167,7 +207,8 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
         ui.documentModalOpen ||
         ui.relationTypesModalOpen ||
         ui.shortcutsModalOpen ||
-        ui.confirmModalOpen
+        ui.confirmModalOpen ||
+        ui.blockingOverlay
       ) {
         return false
       }

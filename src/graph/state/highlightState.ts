@@ -47,6 +47,7 @@ export function computeHighlightTargets(params: {
   selectedLink: number | null
   hoveredLink: number | null
   hoveredNode: number | null
+  disableSelectionEdgeContext?: boolean
   links: GraphLinkTuple[]
   nodeIndexes: Iterable<number>
   dimNodeAlpha: number
@@ -58,6 +59,7 @@ export function computeHighlightTargets(params: {
     selectedLink,
     hoveredLink,
     hoveredNode,
+    disableSelectionEdgeContext = false,
     links,
     nodeIndexes,
     dimNodeAlpha,
@@ -72,6 +74,7 @@ export function computeHighlightTargets(params: {
     hoveredLink,
     hoveredSlot: null,
     slotDrag: null,
+    disableSelectionEdgeContext,
     getNodeIndexAtPoint: () => null,
     links,
     getConnectedNodesForSelection,

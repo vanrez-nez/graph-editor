@@ -18,6 +18,7 @@ import RelationTypesModal from './components/RelationTypesModal.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import LoadingOverlay from './components/LoadingOverlay.vue'
+import { runBlockingOverlayTask } from './utils'
 
 const ui = useUIStore()
 const graph = useGraphStore()
@@ -54,14 +55,19 @@ function quickSave() {
 }
 
 async function doLoadFile(file: File) {
-  ui.showBlockingOverlay('Loading File', 'Parsing the document and preparing the graph.')
   try {
-    if (editor.value) await graph.loadFromFile(file, editor.value)
+    await runBlockingOverlayTask(
+      ui,
+      'Loading File',
+      'Parsing the document and preparing the graph.',
+      async () => {
+        if (editor.value) await graph.loadFromFile(file, editor.value)
+      },
+    )
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Invalid JSON file.'
     window.alert(message)
   } finally {
-    ui.hideBlockingOverlay()
     if (fileInput.value) fileInput.value.value = ''
   }
 }

@@ -56,6 +56,7 @@ export function buildEditorGraphViewState(params: {
   hoveredLink: number | null
   hoveredSlot: HoveredSlotLike | null
   slotDrag: SlotDragState | null
+  disableSelectionEdgeContext?: boolean
   getNodeIndexAtPoint: (worldX: number, worldY: number, excludeNodeIndex: number) => number | null
   links: GraphLinkTuple[]
   getConnectedNodesForSelection: (selectedNodes: Set<number>) => Set<number>
@@ -68,26 +69,31 @@ export function buildEditorGraphViewState(params: {
     hoveredLink,
     hoveredSlot,
     slotDrag,
+    disableSelectionEdgeContext = false,
     getNodeIndexAtPoint,
     links,
     getConnectedNodesForSelection,
     getConnectedLinksForSelection,
   } = params
 
-  const connectedNodes = selectedNodes.size
+  const connectedNodes = disableSelectionEdgeContext
+    ? new Set<number>()
+    : selectedNodes.size
     ? getConnectedNodesForSelection(selectedNodes)
     : selectedLink !== null
       ? getLinkNodeSet(links[selectedLink])
       : new Set<number>()
-  const connectedLinks = selectedNodes.size
+  const connectedLinks = disableSelectionEdgeContext
+    ? new Set<number>()
+    : selectedNodes.size
     ? getConnectedLinksForSelection(selectedNodes)
     : new Set<number>()
   const hoveredLinkNodes = hoveredLink !== null
     ? getLinkNodeSet(links[hoveredLink])
     : new Set<number>()
-  const hasSelectionContext = selectedNodes.size > 0 || selectedLink !== null
-  const hasContext = selectedNodes.size > 0 || selectedLink !== null || hoveredLink !== null
-  const animateDashLinks = selectedNodes.size === 1 ? connectedLinks : null
+  const hasSelectionContext = !disableSelectionEdgeContext && (selectedNodes.size > 0 || selectedLink !== null)
+  const hasContext = hasSelectionContext || hoveredLink !== null
+  const animateDashLinks = !disableSelectionEdgeContext && selectedNodes.size === 1 ? connectedLinks : null
   const slotDragHoveredNode = slotDrag
     ? getNodeIndexAtPoint(slotDrag.currentX, slotDrag.currentY, slotDrag.sourceNodeIndex)
     : null

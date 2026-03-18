@@ -4,7 +4,7 @@ import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
 import { useDocumentStore } from '../stores/documents'
 import { BaseButton, BaseInput } from './ui'
-import { formatTimeAgo } from '../utils'
+import { formatTimeAgo, runBlockingOverlayTask } from '../utils'
 import { createElement, FolderOpen, Trash2 } from 'lucide'
 import type { GraphEditor } from '../graph/editor'
 
@@ -95,19 +95,23 @@ function handleSave() {
 }
 
 async function proceedOpen(id: string) {
-  ui.showBlockingOverlay('Opening Document', 'Loading the saved graph and rebuilding the scene.')
   try {
-    const { data, warnings } = await docs.loadDocument(id)
-    if (warnings.length > 0) {
-      window.alert(warnings.join('\n'))
-    }
-    if (editor.value) graph.loadData(data, editor.value)
-    close()
+    await runBlockingOverlayTask(
+      ui,
+      'Opening Document',
+      'Loading the saved graph and rebuilding the scene.',
+      async () => {
+        const { data, warnings } = await docs.loadDocument(id)
+        if (warnings.length > 0) {
+          window.alert(warnings.join('\n'))
+        }
+        if (editor.value) graph.loadData(data, editor.value)
+        close()
+      },
+    )
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to open document.'
     window.alert(message)
-  } finally {
-    ui.hideBlockingOverlay()
   }
 }
 

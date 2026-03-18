@@ -2,27 +2,41 @@
 import { computed, inject, ref, type Ref } from 'vue'
 import { useGraphStore } from '../stores/graph'
 import { GRAPH_LAYOUT_ALGORITHMS, getGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
+import { useUIStore } from '../stores/ui'
 import { BaseButton, BaseSelect } from './ui'
 import type { GraphEditor } from '../graph/editor'
+import { runBlockingOverlayTask } from '../utils'
 
 const graph = useGraphStore()
+const ui = useUIStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 const selectedLayoutId = ref<GraphLayoutAlgorithmId>('layered')
 
 const selectedLayout = computed(() => getGraphLayoutAlgorithm(selectedLayoutId.value))
 const hasSelection = computed(() => (editor.value?.getSelectedNodeSet().size ?? 0) > 1)
 
-function applyLayout() {
+async function applyLayout() {
   if (!editor.value) {
     return
   }
 
-  if (editor.value.sliceActive) {
-    editor.value.applySliceLayout(selectedLayoutId.value, editor.value.getSelectedNodeSet())
-    return
-  }
+  const ed = editor.value
+  const selectedCount = ed.getSelectedNodeSet().size
+  const algorithm = selectedLayout.value.label
 
-  graph.applyLayout(selectedLayoutId.value, editor.value, editor.value.getSelectedNodeSet())
+  await runBlockingOverlayTask(
+    ui,
+    'Applying Layout',
+    `Running ${algorithm} on ${selectedCount} selected nodes.`,
+    () => {
+      if (ed.sliceActive) {
+        ed.applySliceLayout(selectedLayoutId.value, ed.getSelectedNodeSet())
+        return
+      }
+
+      graph.applyLayout(selectedLayoutId.value, ed, ed.getSelectedNodeSet())
+    },
+  )
 }
 
 function openSlice() {

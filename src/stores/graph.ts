@@ -166,9 +166,7 @@ export const useGraphStore = defineStore('graph', () => {
 
     const s = graphStoreInstance.value
     snapshot()
-    for (const index of indexes) {
-      s.removeNode(index)
-    }
+    s.removeNodes(indexes)
     editor.rebuild()
     syncEditorSelection(editor.getSelectionState())
     notify()

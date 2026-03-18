@@ -42,18 +42,9 @@ const ui = useUIStore()
 .loading-spinner {
   width: 2.5rem;
   height: 2.5rem;
-  display: block;
   border-radius: 999px;
-  background:
-    conic-gradient(
-      from 0deg,
-      var(--color-accent) 0deg 70deg,
-      rgba(123, 208, 255, 0.18) 70deg 360deg
-    );
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  transform-origin: center;
-  will-change: transform;
+  border: 3px solid rgba(123, 208, 255, 0.18);
+  border-top-color: var(--color-accent);
   animation: loading-spin 0.9s linear infinite;
 }
 

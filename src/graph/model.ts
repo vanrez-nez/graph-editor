@@ -473,6 +473,59 @@ export class GraphStore {
     this.rebuildAdjacency()
   }
 
+  removeNodes(indexes: Iterable<number>) {
+    const normalized = Array.from(
+      new Set(
+        [...indexes].filter((index) => index >= 0 && index < this.nodes.length),
+      ),
+    ).sort((left, right) => left - right)
+
+    if (normalized.length === 0) {
+      return
+    }
+
+    if (normalized.length === 1) {
+      this.removeNode(normalized[0]!)
+      return
+    }
+
+    const removed = new Set(normalized)
+    const remap = new Array<number>(this.nodes.length).fill(-1)
+    const nextNodes: GraphNodeTuple[] = []
+
+    for (let index = 0; index < this.nodes.length; index += 1) {
+      if (removed.has(index)) {
+        continue
+      }
+
+      remap[index] = nextNodes.length
+      nextNodes.push(this.nodes[index]!)
+    }
+
+    const nextLinks: GraphLinkTuple[] = []
+    for (const [from, rel, to, endpoints] of this.links) {
+      if (removed.has(from) || removed.has(to)) {
+        continue
+      }
+
+      const mappedFrom = remap[from]
+      const mappedTo = remap[to]
+      if (mappedFrom < 0 || mappedTo < 0) {
+        continue
+      }
+
+      nextLinks.push(
+        endpoints
+          ? [mappedFrom, rel, mappedTo, endpoints]
+          : [mappedFrom, rel, mappedTo],
+      )
+    }
+
+    this.data.nd = nextNodes
+    this.data.ln = nextLinks
+    this.rebuildAdjacency()
+  }
+
   restoreData(data: GraphData) {
     this.data = data
     this.rebuildAdjacency()
