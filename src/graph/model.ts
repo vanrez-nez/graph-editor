@@ -159,6 +159,10 @@ export interface NodePatch {
   description?: string
 }
 
+interface NormalizeGraphDataOptions {
+  warnings?: string[]
+}
+
 type ParsedGraphNodeTuple = [
   id: string,
   title: string,
@@ -166,7 +170,7 @@ type ParsedGraphNodeTuple = [
   pos?: [x: number, y: number] | null,
 ]
 
-export function normalizeGraphData(input: unknown): GraphData {
+export function normalizeGraphData(input: unknown, options: NormalizeGraphDataOptions = {}): GraphData {
   if (!isRecord(input)) {
     throw new Error('Graph JSON must be an object.')
   }
@@ -186,8 +190,13 @@ export function normalizeGraphData(input: unknown): GraphData {
     relLabelToIndex.set(rt[i][0], i)
   }
 
-  const ln = normalizeLinks(input.ln, parsedNodes.length, rt.length, nodeIdToIndex, relLabelToIndex)
+  const rawLinks = normalizeLinks(input.ln, parsedNodes.length, rt.length, nodeIdToIndex, relLabelToIndex)
+  const { links: ln, removedCount } = removeSlotReusingLinks(rawLinks)
   const nd = normalizeNodePositions(applyAutoLayout(parsedNodes, ln), cfg)
+
+  if (removedCount > 0) {
+    options.warnings?.push(`${removedCount} Connections reusing the same slot were detected and removed`)
+  }
 
   const seenIds = new Set<string>()
   for (const [id] of nd) {
@@ -373,6 +382,10 @@ export class GraphStore {
     }
 
     const serializedEndpoints = endpoints ? serializeLinkEndpoints(endpoints) : undefined
+    const nextLink = serializedEndpoints ? [from, rel, to, serializedEndpoints] as GraphLinkTuple : [from, rel, to] as GraphLinkTuple
+    if (hasSlotReuseConflict(nextLink, this.links)) {
+      throw new Error('Connection slot is already in use.')
+    }
     const duplicate = this.links.findIndex(
       ([currentFrom, currentRel, currentTo, currentEndpoints]) =>
         currentFrom === from && currentRel === rel && currentTo === to,
@@ -390,7 +403,7 @@ export class GraphStore {
       return exactDuplicate
     }
 
-    this.links.push(serializedEndpoints ? [from, rel, to, serializedEndpoints] : [from, rel, to])
+    this.links.push(nextLink)
     this.rebuildAdjacency()
     return this.links.length - 1
   }
@@ -410,7 +423,11 @@ export class GraphStore {
     const serializedEndpoints = endpoints
       ? serializeLinkEndpoints(endpoints)
       : this.links[index][3] ?? undefined
-    this.links[index] = serializedEndpoints ? [from, rel, to, serializedEndpoints] : [from, rel, to]
+    const nextLink = serializedEndpoints ? [from, rel, to, serializedEndpoints] as GraphLinkTuple : [from, rel, to] as GraphLinkTuple
+    if (hasSlotReuseConflict(nextLink, this.links, index)) {
+      throw new Error('Connection slot is already in use.')
+    }
+    this.links[index] = nextLink
     this.rebuildAdjacency()
   }
 
@@ -429,11 +446,13 @@ export class GraphStore {
     }
 
     const serializedEndpoints = serializeLinkEndpoints(endpoints)
-    if (serializedEndpoints) {
-      this.links[index] = [link[0], link[1], link[2], serializedEndpoints]
-    } else {
-      this.links[index] = [link[0], link[1], link[2]]
+    const nextLink = serializedEndpoints
+      ? [link[0], link[1], link[2], serializedEndpoints] as GraphLinkTuple
+      : [link[0], link[1], link[2]] as GraphLinkTuple
+    if (hasSlotReuseConflict(nextLink, this.links, index)) {
+      throw new Error('Connection slot is already in use.')
     }
+    this.links[index] = nextLink
     this.rebuildAdjacency()
   }
 
@@ -721,6 +740,69 @@ function normalizeIo(input: unknown): [string, string] {
   }
 
   return [inputColor.trim(), outputColor.trim()]
+}
+
+function removeSlotReusingLinks(links: GraphLinkTuple[]) {
+  const kept: GraphLinkTuple[] = []
+  const usedSlots = new Set<string>()
+  let removedCount = 0
+
+  for (const link of links) {
+    const slotKeys = getLinkSlotKeys(link)
+    const uniqueSlotKeys = new Set(slotKeys)
+    const hasReuseConflict =
+      slotKeys.length !== uniqueSlotKeys.size ||
+      slotKeys.some((slotKey) => usedSlots.has(slotKey))
+
+    if (hasReuseConflict) {
+      removedCount += 1
+      continue
+    }
+
+    uniqueSlotKeys.forEach((slotKey) => usedSlots.add(slotKey))
+    kept.push(link)
+  }
+
+  return { links: kept, removedCount }
+}
+
+function hasSlotReuseConflict(candidate: GraphLinkTuple, links: GraphLinkTuple[], excludeIndex?: number) {
+  const candidateSlotKeys = getLinkSlotKeys(candidate)
+  if (candidateSlotKeys.length !== new Set(candidateSlotKeys).size) {
+    return true
+  }
+
+  const usedSlots = new Set<string>()
+  links.forEach((link, index) => {
+    if (index === excludeIndex) {
+      return
+    }
+
+    for (const slotKey of getLinkSlotKeys(link)) {
+      usedSlots.add(slotKey)
+    }
+  })
+
+  return candidateSlotKeys.some((slotKey) => usedSlots.has(slotKey))
+}
+
+function getLinkSlotKeys(link: GraphLinkTuple) {
+  const endpoints = link[3]
+  if (!endpoints) {
+    return []
+  }
+
+  const slotKeys: string[] = []
+
+  if (endpoints[0]) {
+    slotKeys.push(`${link[0]}:${endpoints[0][0]}:${endpoints[0][1]}`)
+  }
+
+  if (endpoints[1]) {
+    slotKeys.push(`${link[2]}:${endpoints[1][0]}:${endpoints[1][1]}`)
+  }
+
+  return slotKeys
 }
 
 function applyAutoLayout(nodes: ParsedGraphNodeTuple[], links: GraphLinkTuple[]): GraphNodeTuple[] {

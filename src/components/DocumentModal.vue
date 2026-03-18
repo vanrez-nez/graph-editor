@@ -20,22 +20,50 @@ const newName = ref('')
 const selectedDocId = ref<string | null>(null)
 let suppressWatch = false
 
-// Typing in the input clears selection (user wants a new doc)
-watch(newName, () => {
+function setNameInput(value: string) {
+  suppressWatch = true
+  newName.value = value
+  suppressWatch = false
+}
+
+function syncGraphName(value: string) {
+  if (value !== graph.getStore().name) {
+    graph.setName(value)
+  }
+}
+
+watch(() => ui.documentModalOpen, (open) => {
+  if (!open) {
+    return
+  }
+
+  selectedDocId.value = null
+  setNameInput(graph.getStore().name)
+}, { flush: 'sync' })
+
+watch(() => graph.graphStoreInstance.name, (value) => {
+  if (!ui.documentModalOpen || suppressWatch || selectedDocId.value !== null || newName.value === value) {
+    return
+  }
+
+  setNameInput(value)
+}, { flush: 'sync' })
+
+// Typing in the input clears selection and keeps the graph name in sync for quick-save flows.
+watch(newName, (value) => {
   if (suppressWatch) return
   if (selectedDocId.value) selectedDocId.value = null
+  syncGraphName(value)
 }, { flush: 'sync' })
 
 function selectDoc(id: string, name: string) {
-  suppressWatch = true
   if (selectedDocId.value === id) {
     selectedDocId.value = null
-    newName.value = ''
+    setNameInput(graph.getStore().name)
   } else {
     selectedDocId.value = id
-    newName.value = name
+    setNameInput(name)
   }
-  suppressWatch = false
 }
 
 function close() {
@@ -50,22 +78,27 @@ function quickSave() {
 }
 
 function handleSave() {
-  if (selectedDocId.value) {
-    handleOverwrite(selectedDocId.value)
-    selectedDocId.value = null
-    newName.value = ''
-    return
-  }
   const name = newName.value.trim()
   if (!name) return
+  syncGraphName(name)
+
+  if (selectedDocId.value) {
+    handleOverwrite(selectedDocId.value, name)
+    selectedDocId.value = null
+    setNameInput(name)
+    return
+  }
   const data = graph.getStore().cloneData()
   docs.saveDocument(name, data)
   graph.markClean()
-  newName.value = ''
+  setNameInput(name)
 }
 
 function proceedOpen(id: string) {
-  const data = docs.loadDocument(id)
+  const { data, warnings } = docs.loadDocument(id)
+  if (warnings.length > 0) {
+    window.alert(warnings.join('\n'))
+  }
   if (editor.value) graph.loadData(data, editor.value)
   close()
 }
@@ -82,9 +115,9 @@ function handleOpen(id: string) {
   proceedOpen(id)
 }
 
-function handleOverwrite(id: string) {
+function handleOverwrite(id: string, newName?: string) {
   const data = graph.getStore().cloneData()
-  docs.overwriteDocument(id, data)
+  docs.overwriteDocument(id, data, newName)
   graph.markClean()
 }
 

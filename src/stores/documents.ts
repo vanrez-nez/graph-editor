@@ -64,10 +64,12 @@ export const useDocumentStore = defineStore('documents', () => {
     persistIndex()
   }
 
-  function loadDocument(id: string): GraphData {
+  function loadDocument(id: string): { data: GraphData, warnings: string[] } {
     const raw = localStorage.getItem(DOC_PREFIX + id)
     if (!raw) throw new Error('Document not found.')
-    return normalizeGraphData(JSON.parse(raw))
+    const warnings: string[] = []
+    const data = normalizeGraphData(JSON.parse(raw), { warnings })
+    return { data, warnings }
   }
 
   function deleteDocument(id: string) {
