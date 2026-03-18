@@ -125,7 +125,9 @@ import {
 import {
   buildSliceDocument,
   mergeSliceDocumentIntoStore,
+  type SliceDocumentData,
 } from './slice'
+import { buildSliceDocumentInWorker, mergeSliceDocumentInWorker } from './workers/sliceWorkerClient'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from './layout'
 import { clamp } from './utils'
 
@@ -178,6 +180,7 @@ interface ViewAnimation {
 interface EditorCallbacks {
   onSelectionChange?: (selection: EditorSelectionState) => void
   onGraphChange?: () => void
+  onStoreChange?: () => void
   onDragStart?: () => void
   onDragMove?: () => void
   onNodeContextMenu?: (payload: { nodeIndex: number, clientX: number, clientY: number }) => void
@@ -307,6 +310,7 @@ export class GraphEditor {
     this.syncViewTo(this.getFitView())
     this.refreshHighlights()
     this.emitSliceChange()
+    this.callbacks.onStoreChange?.()
   }
 
   rebuild() {
@@ -400,47 +404,36 @@ export class GraphEditor {
   }
 
   openSlice(nodeIndexes: number[]) {
-    const rootNodeIndexes = nodeIndexes
-      .filter((nodeIndex, index) =>
-        this.store.nodes[nodeIndex] &&
-        nodeIndexes.indexOf(nodeIndex) === index,
-      )
-
+    const rootNodeIndexes = this.resolveSliceRootNodeIndexes(nodeIndexes)
     if (!rootNodeIndexes.length) {
       return
     }
 
-    this.stopViewAnimation()
-    this.cancelPendingViewSync()
-    this.resetInteractionState()
     const sliceDocument = buildSliceDocument({
       rootNodeIndexes,
       store: this.store,
       getNodeWidth: (index) => this.getNodeWidth(index),
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
-    const parentStore = this.store
-    this.store = new GraphStore(sliceDocument.data)
-    this.sliceState = {
-      parentStore,
-      rootLocalNodeIndexes: sliceDocument.rootLocalNodeIndexes,
-      localToGlobalNodeIndexes: sliceDocument.localToGlobalNodeIndexes,
-      originalVisibleGlobalNodeIndexes: sliceDocument.originalVisibleGlobalNodeIndexes,
-      originalVisibleGlobalLinkIndexes: sliceDocument.originalVisibleGlobalLinkIndexes,
-      previousView: this.getViewState(),
+    this.applySliceDocument(this.store, sliceDocument)
+  }
+
+  async openSliceInWorker(nodeIndexes: number[]) {
+    const rootNodeIndexes = this.resolveSliceRootNodeIndexes(nodeIndexes)
+    if (!rootNodeIndexes.length) {
+      return false
     }
-    this.clearScene()
-    this.buildNodes()
-    this.buildEdges()
-    this.applyNodeSelection(
-      sliceDocument.rootLocalNodeIndexes,
-      sliceDocument.rootLocalNodeIndexes[sliceDocument.rootLocalNodeIndexes.length - 1] ?? null,
-      false,
-    )
-    this.syncViewTo(this.getFitView())
-    this.refreshHighlights()
-    this.refreshVisibility()
-    this.emitSliceChange()
+
+    const parentStore = this.store
+    const sliceDocument = await buildSliceDocumentInWorker({
+      data: parentStore.cloneData(),
+      rootNodeIndexes,
+      nodeWidths: parentStore.nodes.map((_, index) => this.getNodeWidth(index)),
+      nodeHeights: parentStore.nodes.map((_, index) => this.getNodeHeight(index)),
+    })
+
+    this.applySliceDocument(parentStore, sliceDocument)
+    return true
   }
 
   closeSlice() {
@@ -460,6 +453,45 @@ export class GraphEditor {
     this.cancelPendingViewSync()
     this.resetInteractionState()
     this.store = this.sliceState.parentStore
+    this.sliceState = null
+    this.clearScene()
+    this.buildNodes()
+    this.buildEdges()
+    this.syncViewTo(previousView)
+    this.refreshHighlights()
+    this.refreshVisibility()
+    this.emitSliceChange()
+    return changed
+  }
+
+  async closeSliceInWorker() {
+    if (!this.sliceState) {
+      return false
+    }
+
+    const previousView = this.sliceState.previousView ?? this.getViewState()
+    const {
+      parentStore,
+      localToGlobalNodeIndexes,
+      originalVisibleGlobalNodeIndexes,
+      originalVisibleGlobalLinkIndexes,
+    } = this.sliceState
+    const { data, changed } = await mergeSliceDocumentInWorker({
+      parentData: parentStore.cloneData(),
+      sliceData: this.store.cloneData(),
+      localToGlobalNodeIndexes,
+      originalVisibleGlobalNodeIndexes,
+      originalVisibleGlobalLinkIndexes,
+    })
+
+    if (changed) {
+      parentStore.restoreData(data)
+    }
+
+    this.stopViewAnimation()
+    this.cancelPendingViewSync()
+    this.resetInteractionState()
+    this.store = parentStore
     this.sliceState = null
     this.clearScene()
     this.buildNodes()
@@ -1928,6 +1960,40 @@ export class GraphEditor {
     return this.nodeViews.get(index)?.height ?? NODE_HEIGHT
   }
 
+  private resolveSliceRootNodeIndexes(nodeIndexes: number[]) {
+    return nodeIndexes.filter((nodeIndex, index) =>
+      this.store.nodes[nodeIndex] &&
+      nodeIndexes.indexOf(nodeIndex) === index,
+    )
+  }
+
+  private applySliceDocument(parentStore: GraphStore, sliceDocument: SliceDocumentData) {
+    this.stopViewAnimation()
+    this.cancelPendingViewSync()
+    this.resetInteractionState()
+    this.store = new GraphStore(sliceDocument.data)
+    this.sliceState = {
+      parentStore,
+      rootLocalNodeIndexes: sliceDocument.rootLocalNodeIndexes,
+      localToGlobalNodeIndexes: sliceDocument.localToGlobalNodeIndexes,
+      originalVisibleGlobalNodeIndexes: sliceDocument.originalVisibleGlobalNodeIndexes,
+      originalVisibleGlobalLinkIndexes: sliceDocument.originalVisibleGlobalLinkIndexes,
+      previousView: this.getViewState(),
+    }
+    this.clearScene()
+    this.buildNodes()
+    this.buildEdges()
+    this.applyNodeSelection(
+      sliceDocument.rootLocalNodeIndexes,
+      sliceDocument.rootLocalNodeIndexes[sliceDocument.rootLocalNodeIndexes.length - 1] ?? null,
+      false,
+    )
+    this.syncViewTo(this.getFitView())
+    this.refreshHighlights()
+    this.refreshVisibility()
+    this.emitSliceChange()
+  }
+
   private updateNodeLayout(index: number) {
     const view = this.nodeViews.get(index)
     if (!view) {
@@ -2328,7 +2394,6 @@ export class GraphEditor {
     notify = true,
   ) {
     setInteractionNodeSelection(this.interactionActor, nodeIndexes, selectedNodeIndex)
-    this.refreshHighlights()
     if (notify) {
       this.callbacks.onSelectionChange?.(this.getSelectionState())
     }
@@ -2336,7 +2401,6 @@ export class GraphEditor {
 
   private applyLinkSelection(linkIndex: number | null, notify = true) {
     setInteractionLinkSelection(this.interactionActor, linkIndex)
-    this.refreshHighlights()
     if (notify) {
       this.callbacks.onSelectionChange?.(this.getSelectionState())
     }
@@ -2344,7 +2408,6 @@ export class GraphEditor {
 
   private clearSelectionState(notify = true) {
     clearInteractionSelection(this.interactionActor)
-    this.refreshHighlights()
     if (notify) {
       this.callbacks.onSelectionChange?.(this.getSelectionState())
     }

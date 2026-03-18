@@ -1,4 +1,4 @@
-import type { GraphData } from './model'
+import type { GraphData } from '../model'
 
 interface GraphLoadResponse {
   data: GraphData

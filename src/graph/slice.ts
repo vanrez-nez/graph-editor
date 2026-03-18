@@ -13,7 +13,7 @@ interface SliceGraphData {
   incoming: number[][]
 }
 
-interface SliceDocumentData {
+export interface SliceDocumentData {
   data: GraphData
   rootLocalNodeIndexes: number[]
   localToGlobalNodeIndexes: number[]

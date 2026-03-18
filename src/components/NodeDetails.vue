@@ -3,11 +3,14 @@ import { computed, inject, ref, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { createElement, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
+import { useUIStore } from '../stores/ui'
 import { BaseButton, BaseInput, BaseTabs, BaseTextarea } from './ui'
 import type { GraphEditor } from '../graph/editor'
 import LinkRow from './LinkRow.vue'
+import { runBlockingOverlayTask } from '../utils'
 
 const graph = useGraphStore()
+const ui = useUIStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 const { selectedNodeIndex } = storeToRefs(graph)
 
@@ -20,8 +23,24 @@ function removeNode() {
   if (editor.value) graph.removeNode(editor.value)
 }
 
-function openSlice() {
-  editor.value?.openSlice([nodeIndex.value])
+async function openSlice() {
+  if (!editor.value) {
+    return
+  }
+
+  const targetNodeIndex = nodeIndex.value
+
+  try {
+    await runBlockingOverlayTask(
+      ui,
+      'Opening Slice',
+      'Preparing a slice preview for the selected node.',
+      () => editor.value!.openSliceInWorker([targetNodeIndex]),
+    )
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to open the slice.'
+    window.alert(message)
+  }
 }
 
 const nodeId = computed({

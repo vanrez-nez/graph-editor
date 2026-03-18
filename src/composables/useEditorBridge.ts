@@ -31,13 +31,24 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
       return
     }
 
-    const changed = editor.value.closeSlice()
-    graphStore.syncEditorSelection(editor.value.getSelectionState())
-    updateSelectionStatus(editor.value)
-    if (changed) {
-      graphStore.notify()
-      updateGraphSummary()
-    }
+    const ed = editor.value
+    void runBlockingOverlayTask(
+      ui,
+      'Restoring Slice',
+      'Applying slice changes back to the document.',
+      async () => {
+        const changed = await ed.closeSliceInWorker()
+        graphStore.syncEditorSelection(ed.getSelectionState())
+        updateSelectionStatus(ed)
+        if (changed) {
+          graphStore.notify()
+          updateGraphSummary()
+        }
+      },
+    ).catch((error) => {
+      const message = error instanceof Error ? error.message : 'Failed to restore the slice.'
+      window.alert(message)
+    })
   }
 
   function updateSelectionStatus(ed: GraphEditor) {
@@ -230,16 +241,30 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     addFpsDisplay(app)
 
     const store = graphStore.getStore()
-    const ed = new GraphEditor(app, store, {
+    const callbacks = {
       onSelectionChange: (selection) => {
+        const activeEditor = editor.value
+        if (!activeEditor) {
+          return
+        }
         closeNodeMenu()
         graphStore.clearSnapshotField()
         graphStore.syncEditorSelection(selection)
-        updateSelectionStatus(ed)
+        updateSelectionStatus(activeEditor)
       },
       onGraphChange: () => {
         closeNodeMenu()
         graphStore.notify()
+        updateGraphSummary()
+      },
+      onStoreChange: () => {
+        const activeEditor = editor.value
+        if (!activeEditor) {
+          return
+        }
+        closeNodeMenu()
+        graphStore.syncEditorSelection(activeEditor.getSelectionState())
+        updateSelectionStatus(activeEditor)
         updateGraphSummary()
       },
       onSliceChange: ({ active, rootCount, visibleCount }) => {
@@ -258,13 +283,20 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
         graphStore.snapshot()
       },
       onDragMove: () => {
+        const activeEditor = editor.value
+        if (!activeEditor) {
+          return
+        }
         graphStore.notify()
-        updateSelectionStatus(ed)
+        updateSelectionStatus(activeEditor)
       },
-    })
+    }
 
-    editor.value = ed
-    graphStore.syncEditorSelection(ed.getSelectionState())
+    const activeEditor = new GraphEditor(app, store, callbacks)
+
+    editor.value = activeEditor
+    graphStore.syncEditorSelection(activeEditor.getSelectionState())
+    updateSelectionStatus(activeEditor)
     updateGraphSummary()
   }
 

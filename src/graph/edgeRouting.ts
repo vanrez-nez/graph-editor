@@ -80,7 +80,7 @@ export function routeEdgeSegments(params: {
   const obstacles = filterRoutingObstacles(allObstacles, sourceLead, targetLead)
   const guides = getRouteGuides(sourceLead, targetLead)
   const useFastRoute =
-    nodes.length >= FAST_ROUTE_NODE_THRESHOLD ||
+    obstacles.length >= FAST_ROUTE_NODE_THRESHOLD ||
     linkCount >= FAST_ROUTE_EDGE_THRESHOLD
 
   let rawPoints = buildRoutePoints(

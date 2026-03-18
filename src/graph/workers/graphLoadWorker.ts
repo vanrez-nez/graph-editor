@@ -1,4 +1,4 @@
-import { normalizeGraphData, type GraphData } from './model'
+import { normalizeGraphData, type GraphData } from '../model'
 
 interface GraphLoadRequest {
   id: number

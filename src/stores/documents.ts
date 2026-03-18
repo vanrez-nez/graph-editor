@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { loadGraphDataInWorker } from '../graph/graphLoadClient'
+import { loadGraphDataInWorker } from '../graph/workers/graphLoadClient'
 import type { ReadableGraphData } from '../graph/model'
 
 const INDEX_KEY = 'idle-game:docs'

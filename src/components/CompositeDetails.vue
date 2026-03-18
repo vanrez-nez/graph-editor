@@ -39,12 +39,26 @@ async function applyLayout() {
   )
 }
 
-function openSlice() {
+async function openSlice() {
   if (!editor.value) {
     return
   }
 
-  editor.value.openSlice([...editor.value.getSelectedNodeSet()])
+  const ed = editor.value
+  const targetNodeIndexes = [...ed.getSelectedNodeSet()]
+  const selectedCount = targetNodeIndexes.length
+
+  try {
+    await runBlockingOverlayTask(
+      ui,
+      'Opening Slice',
+      `Preparing a slice preview for ${selectedCount} selected nodes.`,
+      () => ed.openSliceInWorker(targetNodeIndexes),
+    )
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to open the slice.'
+    window.alert(message)
+  }
 }
 </script>
 

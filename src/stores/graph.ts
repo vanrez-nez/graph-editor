@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
-import { loadGraphDataInWorker } from '../graph/graphLoadClient'
+import { loadGraphDataInWorker } from '../graph/workers/graphLoadClient'
 import { GraphStore, NODE_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import type { LinkEndpointTuple } from '../graph/linkSlots'
 import { createEmptyGraph, createSampleGraph } from '../graph/sample'
