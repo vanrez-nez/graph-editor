@@ -97,7 +97,7 @@ function createTrashIcon() {
 }
 
 .remove-btn:hover {
-  color: #e05a5a;
+  color: var(--btn-critical-color);
 }
 
 .remove-btn :deep(svg) {

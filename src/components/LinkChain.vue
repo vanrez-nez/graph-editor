@@ -42,7 +42,7 @@ defineProps<{
   font-size: 0.78rem;
   line-height: 1.3;
   border: 1px solid var(--border-input);
-  background: rgba(6, 10, 16, 0.7);
+  background: var(--color-link-chain-bg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

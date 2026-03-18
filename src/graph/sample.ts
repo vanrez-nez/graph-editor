@@ -1,4 +1,8 @@
 import type { ReadableGraphData, GraphNodeTuple, ReadableLinkTuple } from './model'
+import {
+  DEFAULT_RELATION_COLORS,
+  createDefaultConnectorColors,
+} from '../constants/colors'
 
 export function createEmptyGraph(): ReadableGraphData {
   return {
@@ -9,17 +13,17 @@ export function createEmptyGraph(): ReadableGraphData {
     cfg: {
       snap: 24,
       snapOn: true,
-      io: ['#d76c6c', '#4fd487'],
+      io: createDefaultConnectorColors(),
     },
   }
 }
 
 export function createSampleGraph(): ReadableGraphData {
   const relationTypes: ReadableGraphData['rt'] = [
-    ['depends_on', '#5aa9ff'],
-    ['feeds', '#59d5b0'],
-    ['blocks', '#ff6f91'],
-    ['contains', '#f2c14e'],
+    ['depends_on', DEFAULT_RELATION_COLORS[0]],
+    ['feeds', DEFAULT_RELATION_COLORS[3]],
+    ['blocks', DEFAULT_RELATION_COLORS[4]],
+    ['contains', DEFAULT_RELATION_COLORS[5]],
   ]
   const relationLabels = relationTypes.map(([label]) => label)
   const nodes: GraphNodeTuple[] = []
@@ -92,7 +96,7 @@ export function createSampleGraph(): ReadableGraphData {
     cfg: {
       snap: 24,
       snapOn: true,
-      io: ['#d76c6c', '#4fd487'],
+      io: createDefaultConnectorColors(),
     },
   }
 }

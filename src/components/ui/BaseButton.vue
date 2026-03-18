@@ -68,7 +68,7 @@ withDefaults(defineProps<{
 }
 
 .btn--warning:hover {
-  background: rgba(240, 192, 64, 0.18);
+  background: var(--btn-warning-hover-fill);
 }
 
 /* ── Critical ── */
@@ -79,7 +79,7 @@ withDefaults(defineProps<{
 }
 
 .btn--critical:hover {
-  background: rgba(224, 90, 90, 0.18);
+  background: var(--btn-critical-hover-fill);
 }
 
 /* ── Success ── */
@@ -90,6 +90,6 @@ withDefaults(defineProps<{
 }
 
 .btn--success:hover {
-  background: rgba(94, 192, 109, 0.18);
+  background: var(--btn-success-hover-fill);
 }
 </style>

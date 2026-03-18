@@ -58,7 +58,7 @@ function close() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--modal-backdrop-strong);
 }
 
 .modal-panel {
@@ -132,8 +132,8 @@ function close() {
   font-size: 0.75rem;
   padding: 0.15rem 0.45rem;
   border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--color-shortcut-key-bg);
+  border: 1px solid var(--color-shortcut-key-border);
   color: var(--color-text-muted);
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, inject, type Ref } from 'vue'
+import { DEFAULT_NEW_RELATION_COLOR } from '../constants/colors'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
 import { BaseButton, BaseInput } from './ui'
@@ -13,7 +14,7 @@ const graph = useGraphStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 
 const newLabel = ref('')
-const newColor = ref('#5aa9ff')
+const newColor = ref(DEFAULT_NEW_RELATION_COLOR)
 
 const store = computed(() => graph.graphStoreInstance)
 
@@ -38,14 +39,14 @@ function addRelationType() {
     graph.snapshot()
     store.value.ensureRelationType(label)
     const idx = store.value.relationTypes.length - 1
-    if (newColor.value !== '#5aa9ff') {
+    if (newColor.value !== DEFAULT_NEW_RELATION_COLOR) {
       store.value.setRelationColor(idx, newColor.value)
     }
     editor.value.rebuildEdges()
     graph.notify()
   }
   newLabel.value = ''
-  newColor.value = '#5aa9ff'
+  newColor.value = DEFAULT_NEW_RELATION_COLOR
 }
 
 function renameRelation(index: number, newLabel: string) {
@@ -131,7 +132,7 @@ function deleteRelation(index: number) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--modal-backdrop-strong);
 }
 
 .modal-panel {
@@ -230,8 +231,8 @@ function deleteRelation(index: number) {
 .label-input {
   flex: 1;
   min-width: 0;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--color-transparent);
+  background: var(--color-transparent);
   color: var(--color-text-bright);
   font: inherit;
   padding: 0.3rem 0.45rem;
@@ -245,14 +246,14 @@ function deleteRelation(index: number) {
 
 .label-input:focus {
   border-color: var(--color-accent);
-  background-color: rgba(144, 209, 244, 0.04);
+  background-color: var(--color-accent-soft);
   outline: none;
 }
 
 .usage-badge {
   font-size: var(--font-size-label);
   color: var(--color-text-dim);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--color-usage-badge-bg);
   border-radius: var(--radius-sm);
   padding: 0.15rem 0.4rem;
   min-width: 1.4rem;
@@ -266,7 +267,7 @@ function deleteRelation(index: number) {
 }
 
 .delete-btn:hover:not(:disabled) {
-  color: #e05a5a;
+  color: var(--btn-critical-color);
 }
 
 .delete-btn :deep(svg) {

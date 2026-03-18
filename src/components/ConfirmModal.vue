@@ -36,7 +36,7 @@ function onCancel() { ui.resolveConfirmation('cancel') }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--modal-backdrop-strong);
 }
 
 .confirm-panel {

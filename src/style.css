@@ -42,11 +42,11 @@ button {
 
 button:hover {
   border-color: var(--border-hover);
-  background: linear-gradient(180deg, #1c2836, var(--btn-bg-bottom));
+  background: linear-gradient(180deg, var(--btn-bg-hover-top), var(--btn-bg-bottom));
 }
 
 button:active {
-  background: #0a1018;
+  background: var(--btn-bg-active);
 }
 
 button:focus-visible {
@@ -83,14 +83,14 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: var(--color-accent);
-  background-color: rgba(144, 209, 244, 0.04);
+  background-color: var(--color-accent-soft);
   outline: none;
 }
 
 input.invalid,
 input.invalid:focus {
-  border-color: #e05a5a;
-  background: rgba(224, 90, 90, 0.06);
+  border-color: var(--btn-critical-color);
+  background: var(--color-danger-soft);
 }
 
 input::placeholder,
@@ -102,8 +102,8 @@ input:disabled,
 select:disabled,
 textarea:disabled {
   color: var(--color-text-dim);
-  background: #060a0f;
-  border-color: rgba(36, 51, 65, 0.5);
+  background: var(--color-input-disabled-bg);
+  border-color: var(--color-input-disabled-border);
   cursor: not-allowed;
   opacity: 0.65;
 }
@@ -111,14 +111,14 @@ textarea:disabled {
 select {
   appearance: none;
   padding-right: 2rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%238ca2b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--select-caret-icon-muted);
   background-repeat: no-repeat;
   background-position: right 0.6rem center;
   background-size: 12px;
 }
 
 select:focus {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%2390d1f4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--select-caret-icon-focus);
 }
 
 textarea {
@@ -133,7 +133,7 @@ code {
   display: grid;
   grid-template-columns: 1fr auto;
   background:
-    radial-gradient(circle at top left, var(--app-glow-tl), transparent 32%),
-    radial-gradient(circle at bottom right, var(--app-glow-br), transparent 28%),
+    radial-gradient(circle at top left, var(--app-glow-tl), var(--color-transparent) 32%),
+    radial-gradient(circle at bottom right, var(--app-glow-br), var(--color-transparent) 28%),
     var(--color-bg);
 }

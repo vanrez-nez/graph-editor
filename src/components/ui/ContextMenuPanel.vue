@@ -325,13 +325,13 @@ defineExpose<ContextMenuPanelExposed>({
   padding: 0.35rem;
   display: grid;
   gap: 0.15rem;
-  background: rgba(7, 11, 16, 0.96);
+  background: var(--context-menu-panel-bg);
   backdrop-filter: blur(18px);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-lg);
   box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    0 18px 48px var(--shadow-elevated),
+    0 0 0 1px var(--color-inset-highlight) inset;
 }
 
 .context-menu-item {
@@ -344,7 +344,7 @@ defineExpose<ContextMenuPanelExposed>({
   padding: 0.4rem 0.55rem;
   border: none;
   border-radius: var(--radius-md);
-  background: transparent;
+  background: var(--color-transparent);
   color: var(--color-text-muted);
   text-align: left;
   font-size: 0.84rem;
@@ -368,19 +368,19 @@ defineExpose<ContextMenuPanelExposed>({
 
 .context-menu-item.disabled:hover,
 .context-menu-item.disabled:focus-visible {
-  background: transparent;
+  background: var(--color-transparent);
   color: var(--color-text-muted);
 }
 
 .context-menu-item.danger {
-  color: #f0a3a3;
+  color: var(--color-danger-tint);
 }
 
 .context-menu-item.danger:hover,
 .context-menu-item.danger:focus-visible,
 .context-menu-item.danger.open {
-  color: #ffd2d2;
-  background: rgba(224, 90, 90, 0.16);
+  color: var(--color-danger-tint-bright);
+  background: var(--color-danger-strong);
 }
 
 .context-menu-icon-slot {
@@ -425,7 +425,7 @@ defineExpose<ContextMenuPanelExposed>({
 .context-menu-separator {
   min-height: 0.4rem;
   margin: 0.1rem 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--color-menu-separator);
   position: relative;
 }
 
@@ -434,7 +434,7 @@ defineExpose<ContextMenuPanelExposed>({
   top: -0.52rem;
   left: 0.45rem;
   padding: 0 0.3rem;
-  background: rgba(7, 11, 16, 0.96);
+  background: var(--context-menu-panel-bg);
   color: var(--color-text-dim);
   font-size: 0.68rem;
   letter-spacing: 0.06em;

@@ -1,4 +1,5 @@
 import { Graphics, Rectangle } from 'pixi.js'
+import { APP_COLORS } from '../constants/colors'
 import type { ConnectorAssignment, LinkRole, SlotSide } from './linkSlots'
 import { clamp, parseColorValue } from './utils'
 
@@ -155,7 +156,7 @@ export function computeEdgeRenderStyle(params: {
 }) {
   const { zoom, relationColor, isHighlighted, isHovered, isDimmed, dashed } = params
   const isActive = isHighlighted || isHovered
-  const color = isDimmed ? '#516378' : relationColor
+  const color = isDimmed ? APP_COLORS.edgeDimmed : relationColor
   const baseThickness = isHighlighted || isHovered ? EDGE_THICKNESS + 2 : EDGE_THICKNESS
 
   return {

@@ -6,6 +6,11 @@ import {
   type LinkEndpointPointTuple,
   type LinkEndpointTuple,
 } from './linkSlots'
+import {
+  DEFAULT_CONNECTOR_COLORS,
+  DEFAULT_RELATION_COLORS,
+  createDefaultConnectorColors,
+} from '../constants/colors'
 import { isLegacyDefaultSlotConfig, resolveSlotConfig, type SlotConfig } from './slotGeometry'
 import { snapWorldPoint, snapWorldValue } from './grid'
 
@@ -121,15 +126,6 @@ export class GraphLink {
       : [this.from, this.rel, this.to]
   }
 }
-
-const DEFAULT_RELATION_COLORS = [
-  '#5aa9ff',
-  '#ff9f6e',
-  '#9d7bff',
-  '#59d5b0',
-  '#ff6f91',
-  '#f2c14e',
-]
 
 export interface GraphConfig {
   name?: string
@@ -248,11 +244,11 @@ export class GraphStore {
   set description(v: string) { this.data.cfg = { ...(this.data.cfg ?? {}), desc: v } }
 
   get inputConnectorColor() {
-    return this.data.cfg?.io?.[0] ?? '#d76c6c'
+    return this.data.cfg?.io?.[0] ?? DEFAULT_CONNECTOR_COLORS[0]
   }
 
   get outputConnectorColor() {
-    return this.data.cfg?.io?.[1] ?? '#4fd487'
+    return this.data.cfg?.io?.[1] ?? DEFAULT_CONNECTOR_COLORS[1]
   }
 
   load(data: GraphData | ReadableGraphData) {
@@ -649,7 +645,7 @@ function resolveRelRef(
 
 function normalizeConfig(input: unknown): GraphConfig | undefined {
   if (input === undefined) {
-    return { snap: 24, snapOn: true, io: ['#d76c6c', '#4fd487'] }
+    return { snap: 24, snapOn: true, io: createDefaultConnectorColors() }
   }
   if (!isRecord(input)) {
     throw new Error('"cfg" must be an object when present.')
@@ -709,7 +705,7 @@ function cloneEndpointPoint(point: LinkEndpointPointTuple | null): LinkEndpointP
 
 function normalizeIo(input: unknown): [string, string] {
   if (input === undefined) {
-    return ['#d76c6c', '#4fd487']
+    return createDefaultConnectorColors()
   }
   if (!Array.isArray(input) || input.length < 2) {
     throw new Error('"cfg.io" must be [inputColor, outputColor].')

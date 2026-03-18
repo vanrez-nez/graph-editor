@@ -120,7 +120,7 @@ const appVersion = __APP_VERSION__
   justify-content: space-between;
   padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
   border-bottom: 1px solid var(--color-divider);
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--sidebar-header-overlay);
 }
 
 .sidebar-header h2 {
@@ -147,7 +147,7 @@ const appVersion = __APP_VERSION__
   flex-direction: column;
   gap: 0.15rem;
   padding: var(--space-sm);
-  background: rgba(0, 0, 0, 0.15);
+  background: var(--sidebar-actions-overlay);
   flex: 1;
 }
 

@@ -32,7 +32,7 @@ const emit = defineEmits<{
 .tab {
   background: none;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-bottom: 2px solid var(--color-transparent);
   padding: 0.5rem 0.75rem;
   font-size: var(--font-size-label);
   font-family: inherit;

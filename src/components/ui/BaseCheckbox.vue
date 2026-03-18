@@ -54,7 +54,7 @@ const checkIcon = computed(() => createElement(Check).outerHTML)
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
   transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
-  color: transparent;
+  color: var(--color-transparent);
   pointer-events: none;
 }
 
@@ -65,7 +65,7 @@ const checkIcon = computed(() => createElement(Check).outerHTML)
 .base-checkbox.checked .base-checkbox-box {
   background: var(--color-accent);
   border-color: var(--color-accent);
-  color: #04070b;
+  color: var(--color-bg);
 }
 
 .base-checkbox input:focus-visible + .base-checkbox-box {

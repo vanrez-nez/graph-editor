@@ -150,7 +150,7 @@ const activeLinks = computed(() =>
 }
 
 .delete-node-btn:hover {
-  color: #e05a5a;
+  color: var(--btn-critical-color);
 }
 
 .delete-node-btn :deep(svg) {
