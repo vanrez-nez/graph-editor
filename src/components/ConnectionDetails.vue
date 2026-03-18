@@ -12,15 +12,16 @@ const graph = useGraphStore()
 const ui = useUIStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 const { selectedLinkIndex } = storeToRefs(graph)
+const activeStore = computed(() => editor.value?.getStore() ?? graph.getStore())
 
 const linkIndex = computed(() => selectedLinkIndex.value!)
-const link = computed(() => graph.graphStoreInstance.links[linkIndex.value])
-const fromNode = computed(() => graph.graphStoreInstance.nodes[link.value[0]])
-const toNode = computed(() => graph.graphStoreInstance.nodes[link.value[2]])
-const relationLabel = computed(() => graph.graphStoreInstance.getRelationLabel(link.value[1]))
-const relationColor = computed(() => graph.graphStoreInstance.getRelationColor(link.value[1]))
+const link = computed(() => activeStore.value.links[linkIndex.value])
+const fromNode = computed(() => activeStore.value.nodes[link.value[0]])
+const toNode = computed(() => activeStore.value.nodes[link.value[2]])
+const relationLabel = computed(() => activeStore.value.getRelationLabel(link.value[1]))
+const relationColor = computed(() => activeStore.value.getRelationColor(link.value[1]))
 
-const relationOptions = computed(() => graph.graphStoreInstance.relationTypes.map(([label]) => label))
+const relationOptions = computed(() => activeStore.value.relationTypes.map(([label]) => label))
 const showBack = computed(() => ui.connectionSourceNode !== null)
 
 const relationInput = ref(relationLabel.value)
@@ -33,7 +34,7 @@ function onRelationInput() {
 }
 
 function backToNode() {
-  if (ui.connectionSourceNode !== null && ui.connectionSourceNode < graph.graphStoreInstance.nodes.length) {
+  if (ui.connectionSourceNode !== null && ui.connectionSourceNode < activeStore.value.nodes.length) {
     editor.value?.selectNode(ui.connectionSourceNode)
     graph.clearSnapshotField()
   }

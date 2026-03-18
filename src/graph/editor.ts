@@ -6,7 +6,7 @@ import {
   Rectangle,
   TextStyle,
 } from 'pixi.js'
-import { GraphLink, GraphNode, GraphStore, NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH, type GraphNodeTuple } from './model'
+import { GraphStore, NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH, type GraphNodeTuple } from './model'
 import {
   buildConnectorAssignments,
   getRenderedSlotCount as resolveRenderedSlotCount,
@@ -121,9 +121,8 @@ import {
   getDragTargetColor,
 } from './slotInteraction'
 import {
-  buildSliceGraph,
-  buildSlicePositions,
-  type SliceGraphData,
+  buildSliceDocument,
+  mergeSliceDocumentIntoStore,
 } from './slice'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from './layout'
 import { clamp } from './utils'
@@ -144,7 +143,6 @@ const DASH_SPEED = 0.06
 const ALPHA_LERP_SPEED = 0.18
 const ALPHA_EPSILON = 0.005
 const DIM_NODE_ALPHA = 0.35
-const DIM_EDGE_ALPHA = 0.25
 const EDGE_HIT_TOLERANCE = 10
 const DRAG_REROUTE_PADDING = 24
 
@@ -194,10 +192,12 @@ export interface EditorSelectionState {
   selectedNodeCount: number
 }
 
-interface SliceState extends SliceGraphData {
-  rootNodeIndexes: number[]
-  nodesByIndex: Map<number, GraphNode>
-  connectorsByIndex: Map<number, GraphLink>
+interface SliceState {
+  parentStore: GraphStore
+  rootLocalNodeIndexes: number[]
+  localToGlobalNodeIndexes: number[]
+  originalVisibleGlobalNodeIndexes: number[]
+  originalVisibleGlobalLinkIndexes: number[]
   previousView: { viewX: number, viewY: number, zoom: number }
 }
 
@@ -231,7 +231,6 @@ export class GraphEditor {
   private overlapDirty = false
   private dashOffset = 0
   private readonly nodeAlphaTargets = new Map<number, number>()
-  private readonly edgeAlphaTargets = new Map<number, number>()
 
   constructor(app: Application, store: GraphStore, callbacks: EditorCallbacks = {}) {
     this.app = app
@@ -313,7 +312,6 @@ export class GraphEditor {
   rebuild() {
     this.stopViewAnimation()
     this.cancelPendingViewSync()
-    this.syncSliceState()
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
@@ -339,16 +337,20 @@ export class GraphEditor {
     }
   }
 
+  getStore() {
+    return this.store
+  }
+
   get sliceActive() {
     return this.sliceState !== null
   }
 
   get sliceVisibleNodeCount() {
-    return this.sliceState?.visibleNodeIndexes.length ?? 0
+    return this.sliceState ? this.store.nodes.length : 0
   }
 
   get sliceRootCount() {
-    return this.sliceState?.rootNodeIndexes.length ?? 0
+    return this.sliceState?.rootLocalNodeIndexes.length ?? 0
   }
 
   fitToGraph() {
@@ -411,39 +413,30 @@ export class GraphEditor {
     this.stopViewAnimation()
     this.cancelPendingViewSync()
     this.resetInteractionState()
-    this.applyNodeSelection(rootNodeIndexes, rootNodeIndexes[rootNodeIndexes.length - 1] ?? null, false)
-    const nextSlice = buildSliceGraph({
+    const sliceDocument = buildSliceDocument({
       rootNodeIndexes,
-      nodes: this.store.nodes,
-      links: this.store.links,
-      outgoing: this.store.outgoing,
-      incoming: this.store.incoming,
+      store: this.store,
+      getNodeWidth: (index) => this.getNodeWidth(index),
+      getNodeHeight: (index) => this.getNodeHeight(index),
     })
-    const nodesByIndex = new Map<number, GraphNode>()
-    for (const nodeIndex of nextSlice.visibleNodeIndexes) {
-      const node = this.store.nodes[nodeIndex]
-      if (node) {
-        nodesByIndex.set(nodeIndex, new GraphNode(nodeIndex, node))
-      }
-    }
-    const connectorsByIndex = new Map<number, GraphLink>()
-    for (const linkIndex of nextSlice.visibleLinkIndexes) {
-      const link = this.store.links[linkIndex]
-      if (link) {
-        connectorsByIndex.set(linkIndex, new GraphLink(linkIndex, link))
-      }
-    }
+    const parentStore = this.store
+    this.store = new GraphStore(sliceDocument.data)
     this.sliceState = {
-      ...nextSlice,
-      rootNodeIndexes,
-      nodesByIndex,
-      connectorsByIndex,
+      parentStore,
+      rootLocalNodeIndexes: sliceDocument.rootLocalNodeIndexes,
+      localToGlobalNodeIndexes: sliceDocument.localToGlobalNodeIndexes,
+      originalVisibleGlobalNodeIndexes: sliceDocument.originalVisibleGlobalNodeIndexes,
+      originalVisibleGlobalLinkIndexes: sliceDocument.originalVisibleGlobalLinkIndexes,
       previousView: this.getViewState(),
     }
-    this.syncSliceState(true)
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
+    this.applyNodeSelection(
+      sliceDocument.rootLocalNodeIndexes,
+      sliceDocument.rootLocalNodeIndexes[sliceDocument.rootLocalNodeIndexes.length - 1] ?? null,
+      false,
+    )
     this.syncViewTo(this.getFitView())
     this.refreshHighlights()
     this.refreshVisibility()
@@ -455,16 +448,18 @@ export class GraphEditor {
     if (!this.sliceState) {
       return false
     }
-    let changed = false
-    for (const sliceNode of this.sliceState.nodesByIndex.values()) {
-      if (sliceNode.applyContentToStore(this.store)) {
-        changed = true
-      }
-    }
+    const changed = mergeSliceDocumentIntoStore({
+      parentStore: this.sliceState.parentStore,
+      sliceStore: this.store,
+      localToGlobalNodeIndexes: this.sliceState.localToGlobalNodeIndexes,
+      originalVisibleGlobalNodeIndexes: this.sliceState.originalVisibleGlobalNodeIndexes,
+      originalVisibleGlobalLinkIndexes: this.sliceState.originalVisibleGlobalLinkIndexes,
+    })
 
     this.stopViewAnimation()
     this.cancelPendingViewSync()
     this.resetInteractionState()
+    this.store = this.sliceState.parentStore
     this.sliceState = null
     this.clearScene()
     this.buildNodes()
@@ -484,8 +479,8 @@ export class GraphEditor {
     const targetNodeIndexes = Array.from(
       new Set(
         nodeIndexes
-          ? [...nodeIndexes].filter((nodeIndex) => this.sliceState?.visibleNodeSet.has(nodeIndex))
-          : this.sliceState.visibleNodeIndexes,
+          ? [...nodeIndexes].filter((nodeIndex) => nodeIndex >= 0 && nodeIndex < this.store.nodes.length)
+          : this.store.nodes.map((_, index) => index),
       ),
     ).sort((left, right) => left - right)
 
@@ -510,14 +505,9 @@ export class GraphEditor {
           height: size.height,
         }
       }),
-      links: this.sliceState.visibleLinkIndexes.flatMap((linkIndex) => {
-        const link = this.store.links[linkIndex]
-        if (!link) {
-          return []
-        }
-
-        const from = localIndexByGlobal.get(link[0])
-        const to = localIndexByGlobal.get(link[2])
+      links: this.store.links.flatMap(([fromIndex, , toIndex]) => {
+        const from = localIndexByGlobal.get(fromIndex)
+        const to = localIndexByGlobal.get(toIndex)
         if (from === undefined || to === undefined) {
           return []
         }
@@ -537,7 +527,7 @@ export class GraphEditor {
       }
 
       const [resolvedX, resolvedY] = this.store.resolveNodePosition(x, y)
-      this.sliceState.nodesByIndex.get(nodeIndex)?.setPosition(resolvedX, resolvedY)
+      this.store.moveNode(nodeIndex, resolvedX, resolvedY)
     }
 
     this.clearScene()
@@ -550,34 +540,58 @@ export class GraphEditor {
   }
 
   getNodeData(index: number) {
-    if (!this.sliceState) {
-      return this.store.nodes[index] ?? null
-    }
-
-    return this.sliceState.nodesByIndex.get(index)?.toTuple() ?? this.store.nodes[index] ?? null
+    return this.store.nodes[index] ?? null
   }
 
   updateSliceNodeDraft(index: number, patch: { id?: string, title?: string, description?: string }) {
     if (!this.sliceState) {
       return false
     }
+    this.store.updateNode(index, patch)
+    this.refreshNode(index)
+    return true
+  }
 
-    const node = this.sliceState.nodesByIndex.get(index)
-    if (!node) {
+  updateSliceRelation(linkIndex: number, value: string) {
+    if (!this.sliceState) {
       return false
     }
 
-    if (patch.id !== undefined) {
-      node.id = patch.id
-    }
-    if (patch.title !== undefined) {
-      node.title = patch.title
-    }
-    if (patch.description !== undefined) {
-      node.description = patch.description
+    const relIndex = this.store.ensureRelationType(value)
+    this.store.links[linkIndex][1] = relIndex
+    this.rebuildEdges()
+    return true
+  }
+
+  removeSliceLink(linkIndex: number) {
+    if (!this.sliceState) {
+      return false
     }
 
-    this.refreshNode(index)
+    const sourceNode = this.store.links[linkIndex]?.[0] ?? null
+    this.store.removeLink(linkIndex)
+    this.rebuildEdges()
+    if (sourceNode !== null && this.store.nodes[sourceNode]) {
+      this.selectNode(sourceNode)
+    } else {
+      this.clearSelection()
+    }
+    return true
+  }
+
+  removeSliceNode(nodeIndex: number) {
+    if (!this.sliceState || nodeIndex < 0 || nodeIndex >= this.store.nodes.length) {
+      return false
+    }
+
+    const remainingNodeIndexes = this.sliceState.localToGlobalNodeIndexes.filter((_, index) => index !== nodeIndex)
+    this.sliceState.localToGlobalNodeIndexes = remainingNodeIndexes
+    this.sliceState.rootLocalNodeIndexes = this.sliceState.rootLocalNodeIndexes
+      .filter((index) => index !== nodeIndex)
+      .map((index) => index > nodeIndex ? index - 1 : index)
+    this.store.removeNode(nodeIndex)
+    this.rebuild()
+    this.clearSelection()
     return true
   }
 
@@ -606,11 +620,6 @@ export class GraphEditor {
   }
 
   rebuildEdges() {
-    if (this.sliceState) {
-      this.rebuild()
-      return
-    }
-
     for (const view of this.edgeViews.values()) {
       view.destroy()
     }
@@ -636,9 +645,7 @@ export class GraphEditor {
       hoveredNode: this.hoveredNode,
       links: this.store.links,
       nodeIndexes: this.nodeViews.keys(),
-      edgeIndexes: this.edgeViews.keys(),
       dimNodeAlpha: DIM_NODE_ALPHA,
-      dimEdgeAlpha: DIM_EDGE_ALPHA,
       getConnectedNodesForSelection: (nodes) => this.getConnectedNodesForSelection(nodes),
       getConnectedLinksForSelection: (nodes) => this.getConnectedLinksForSelection(nodes),
     })
@@ -649,7 +656,6 @@ export class GraphEditor {
     }
     for (const index of this.edgeViews.keys()) {
       this.redrawEdge(index)
-      this.edgeAlphaTargets.set(index, targets.edgeAlphaTargets.get(index) ?? 1)
     }
   }
 
@@ -680,7 +686,6 @@ export class GraphEditor {
     this.nodeViews.clear()
     this.edgeViews.clear()
     this.nodeAlphaTargets.clear()
-    this.edgeAlphaTargets.clear()
     this.connectorAssignments.clear()
     this.queuedEdges.length = 0
     this.queuedEdgeSet.clear()
@@ -894,13 +899,13 @@ export class GraphEditor {
 
     const viewState = this.getEditorGraphViewState()
     const relationColor = this.store.getRelationColor(relIndex)
-    const { isHighlighted, isHovered, hasContext, dashed } = viewState.getEdgeFlags(index)
+    const { isHighlighted, isHovered, isDimmed, dashed } = viewState.getEdgeFlags(index)
     const edgeStyle = computeEdgeRenderStyle({
       zoom: this.zoom,
       relationColor,
       isHighlighted,
       isHovered,
-      hasContext,
+      isDimmed,
       dashed,
     })
     connection.render({
@@ -1757,16 +1762,6 @@ export class GraphEditor {
         view.setAlpha(current + (target - current) * ALPHA_LERP_SPEED)
       }
     }
-    for (const [index, target] of this.edgeAlphaTargets) {
-      const view = this.edgeViews.get(index)
-      if (!view) continue
-      const current = view.getAlpha()
-      if (Math.abs(current - target) < ALPHA_EPSILON) {
-        view.setAlpha(target)
-      } else {
-        view.setAlpha(current + (target - current) * ALPHA_LERP_SPEED)
-      }
-    }
   }
 
   getOverlapDebugInfo() {
@@ -2152,139 +2147,39 @@ export class GraphEditor {
   }
 
   private getVisibleNodeIndexes() {
-    return this.sliceState?.visibleNodeIndexes ?? this.store.nodes.map((_, index) => index)
+    return this.store.nodes.map((_, index) => index)
   }
 
   private getVisibleLinkIndexes() {
-    return this.sliceState?.visibleLinkIndexes ?? this.store.links.map((_, index) => index)
+    return this.store.links.map((_, index) => index)
   }
 
   private getGraphNodes() {
-    if (!this.sliceState) {
-      return this.store.nodes
-    }
-
-    return this.store.nodes.map((node, index) => this.sliceState?.nodesByIndex.get(index)?.toTuple() ?? node)
+    return this.store.nodes
   }
 
   private getOutgoingLinks() {
-    return this.sliceState?.outgoing ?? this.store.outgoing
+    return this.store.outgoing
   }
 
   private getIncomingLinks() {
-    return this.sliceState?.incoming ?? this.store.incoming
+    return this.store.incoming
   }
 
   private getNodePosition(index: number): [number, number] {
-    if (this.sliceState) {
-      const sliceNode = this.sliceState.nodesByIndex.get(index)
-      if (sliceNode) {
-        return sliceNode.position
-      }
-    }
-
     const node = this.store.nodes[index]
     return node ? node[3] : [0, 0]
   }
 
   private setNodePosition(index: number, x: number, y: number) {
-    const node = this.store.nodes[index]
-    if (!node) {
-      return
-    }
-
-    if (!this.sliceState) {
-      this.store.moveNode(index, x, y)
-      return
-    }
-
-    const [resolvedX, resolvedY] = this.store.resolveNodePosition(x, y)
-    this.sliceState.nodesByIndex.get(index)?.setPosition(resolvedX, resolvedY)
+    this.store.moveNode(index, x, y)
   }
 
   private getRouteNodes() {
-    const visibleNodeIndexes = this.getVisibleNodeIndexes()
-    const graphNodes = this.getGraphNodes()
     return {
-      nodes: visibleNodeIndexes.map((nodeIndex) => graphNodes[nodeIndex]),
-      getNodeHeight: (index: number) => this.getNodeHeight(visibleNodeIndexes[index]),
-    }
-  }
-
-  private syncSliceState(reclusterAll = false) {
-    if (!this.sliceState) {
-      return false
-    }
-
-    const rootNodeIndexes = this.sliceState.rootNodeIndexes
-      .filter((nodeIndex) => !!this.store.nodes[nodeIndex])
-
-    if (!rootNodeIndexes.length) {
-      this.sliceState = null
-      return false
-    }
-
-    const nextSlice = buildSliceGraph({
-      rootNodeIndexes,
       nodes: this.store.nodes,
-      links: this.store.links,
-      outgoing: this.store.outgoing,
-      incoming: this.store.incoming,
-    })
-
-    const previousNodes = this.sliceState.nodesByIndex
-    const nextNodesByIndex = new Map<number, GraphNode>()
-    for (const nodeIndex of nextSlice.visibleNodeIndexes) {
-      const previous = previousNodes.get(nodeIndex)
-      if (previous) {
-        nextNodesByIndex.set(nodeIndex, previous.clone())
-        continue
-      }
-      const node = this.store.nodes[nodeIndex]
-      if (node) {
-        nextNodesByIndex.set(nodeIndex, new GraphNode(nodeIndex, node))
-      }
+      getNodeHeight: (index: number) => this.getNodeHeight(index),
     }
-
-    const previousConnectors = this.sliceState.connectorsByIndex
-    const nextConnectorsByIndex = new Map<number, GraphLink>()
-    for (const linkIndex of nextSlice.visibleLinkIndexes) {
-      const previous = previousConnectors.get(linkIndex)
-      if (previous) {
-        nextConnectorsByIndex.set(linkIndex, previous.clone())
-        continue
-      }
-      const link = this.store.links[linkIndex]
-      if (link) {
-        nextConnectorsByIndex.set(linkIndex, new GraphLink(linkIndex, link))
-      }
-    }
-
-    if (reclusterAll) {
-      const layoutPositions = buildSlicePositions({
-        nodeIndexes: nextSlice.visibleNodeIndexes,
-        linkIndexes: nextSlice.visibleLinkIndexes,
-        nodes: this.getGraphNodes(),
-        links: this.store.links,
-        getNodeWidth: (index) => this.getNodeWidth(index),
-        getNodeHeight: (index) => this.getNodeHeight(index),
-      })
-
-      for (const [nodeIndex, position] of layoutPositions) {
-        const [resolvedX, resolvedY] = this.store.resolveNodePosition(position[0], position[1])
-        nextNodesByIndex.get(nodeIndex)?.setPosition(resolvedX, resolvedY)
-      }
-    }
-
-    this.sliceState = {
-      ...nextSlice,
-      rootNodeIndexes,
-      nodesByIndex: nextNodesByIndex,
-      connectorsByIndex: nextConnectorsByIndex,
-      previousView: this.sliceState.previousView,
-    }
-
-    return true
   }
 
   private resetInteractionState() {
@@ -2307,12 +2202,7 @@ export class GraphEditor {
   }
 
   private getSelectedNodeSetForState(state: EditorInteractionState) {
-    const selection = getResolvedSelectedNodeSet(state)
-    if (!this.sliceState) {
-      return selection
-    }
-
-    return new Set([...selection].filter((nodeIndex) => this.sliceState?.visibleNodeSet.has(nodeIndex)))
+    return getResolvedSelectedNodeSet(state)
   }
 
   private handleInteractionStateChange(previous: EditorInteractionState, next: EditorInteractionState) {
@@ -2352,6 +2242,7 @@ export class GraphEditor {
         this.redrawNodeFrame(nodeIndex)
       }
     }
+
   }
 
   private getEditorGraphViewState(state: EditorInteractionState = this.interactionState) {
@@ -2379,9 +2270,7 @@ export class GraphEditor {
       hoveredNode: getInteractionHoveredNode(state),
       links: this.store.links,
       nodeIndexes: this.nodeViews.keys(),
-      edgeIndexes: this.edgeViews.keys(),
       dimNodeAlpha: DIM_NODE_ALPHA,
-      dimEdgeAlpha: DIM_EDGE_ALPHA,
       getConnectedNodesForSelection: (nodes) => this.getConnectedNodesForSelection(nodes),
       getConnectedLinksForSelection: (nodes) => this.getConnectedLinksForSelection(nodes),
     })

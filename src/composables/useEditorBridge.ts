@@ -31,6 +31,8 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     }
 
     const changed = editor.value.closeSlice()
+    graphStore.syncEditorSelection(editor.value.getSelectionState())
+    updateSelectionStatus(editor.value)
     if (changed) {
       graphStore.notify()
       updateGraphSummary()
@@ -38,7 +40,7 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   }
 
   function updateSelectionStatus(ed: GraphEditor) {
-    const s = graphStore.getStore()
+    const s = ed.getStore()
     const selection = ed.getSelectionState()
     const count = selection.selectedNodeCount
     graphStore.syncEditorSelection(selection)
@@ -77,7 +79,7 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
   }
 
   function updateGraphSummary() {
-    const s = graphStore.getStore()
+    const s = editor.value?.getStore() ?? graphStore.getStore()
     ui.setStatusSection('graph-summary', {
       fragments: [{ text: `${s.nodes.length} nodes · ${s.links.length} connections` }],
       priority: 10,

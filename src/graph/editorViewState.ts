@@ -24,7 +24,7 @@ export interface EditorGraphViewState {
   getEdgeFlags: (index: number) => {
     isHighlighted: boolean
     isHovered: boolean
-    hasContext: boolean
+    isDimmed: boolean
     dashed: boolean
     animateDash: boolean
   }
@@ -85,6 +85,7 @@ export function buildEditorGraphViewState(params: {
   const hoveredLinkNodes = hoveredLink !== null
     ? getLinkNodeSet(links[hoveredLink])
     : new Set<number>()
+  const hasSelectionContext = selectedNodes.size > 0 || selectedLink !== null
   const hasContext = selectedNodes.size > 0 || selectedLink !== null || hoveredLink !== null
   const animateDashLinks = selectedNodes.size === 1 ? connectedLinks : null
   const slotDragHoveredNode = slotDrag
@@ -127,7 +128,7 @@ export function buildEditorGraphViewState(params: {
       return {
         isHighlighted,
         isHovered,
-        hasContext,
+        isDimmed: hasSelectionContext && !isHighlighted && !isHovered,
         dashed: animateDash,
         animateDash,
       }

@@ -5,6 +5,7 @@ import { clamp, parseColorValue } from './utils'
 const EDGE_THICKNESS = 4
 const EDGE_MIN_SCREEN_PX = 2
 const EDGE_MAX_SCREEN_PX = 6
+const EDGE_DIM_ALPHA = 0.25
 const DASH_LENGTH = 14
 const DASH_GAP = 10
 const DASH_CYCLE = DASH_LENGTH + DASH_GAP
@@ -149,18 +150,17 @@ export function computeEdgeRenderStyle(params: {
   relationColor: number | string
   isHighlighted: boolean
   isHovered: boolean
-  hasContext: boolean
+  isDimmed: boolean
   dashed: boolean
 }) {
-  const { zoom, relationColor, isHighlighted, isHovered, hasContext, dashed } = params
+  const { zoom, relationColor, isHighlighted, isHovered, isDimmed, dashed } = params
   const isActive = isHighlighted || isHovered
-  const color = hasContext && !isActive ? '#516378' : relationColor
-  const alpha = isActive ? 1 : 0.68
+  const color = isDimmed ? '#516378' : relationColor
   const baseThickness = isHighlighted || isHovered ? EDGE_THICKNESS + 2 : EDGE_THICKNESS
 
   return {
     color,
-    alpha,
+    alpha: isDimmed ? EDGE_DIM_ALPHA : 1,
     dashed,
     thickness: clamp(baseThickness, EDGE_MIN_SCREEN_PX / zoom, EDGE_MAX_SCREEN_PX / zoom),
   } satisfies EdgeRenderStyle

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, type Ref } from 'vue'
+import { computed, inject, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { createElement, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
@@ -18,15 +18,15 @@ const graph = useGraphStore()
 const ui = useUIStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 const { selectedNodeIndex } = storeToRefs(graph)
+const activeStore = computed(() => editor.value?.getStore() ?? graph.getStore())
 
-const s = graph.getStore()
-const link = s.links[props.linkIndex]
-const fromNode = s.nodes[link[0]]
-const toNode = s.nodes[link[2]]
-const relationLabel = s.getRelationLabel(link[1])
-const relationColor = s.getRelationColor(link[1])
+const link = computed(() => activeStore.value.links[props.linkIndex])
+const fromNode = computed(() => activeStore.value.nodes[link.value[0]])
+const toNode = computed(() => activeStore.value.nodes[link.value[2]])
+const relationLabel = computed(() => activeStore.value.getRelationLabel(link.value[1]))
+const relationColor = computed(() => activeStore.value.getRelationColor(link.value[1]))
 
-const otherId = props.direction === 'outgoing' ? toNode[0] : fromNode[0]
+const otherId = computed(() => props.direction === 'outgoing' ? toNode.value[0] : fromNode.value[0])
 
 const debouncedHover = debounce(() => editor.value?.setHoveredLink(props.linkIndex), 100)
 

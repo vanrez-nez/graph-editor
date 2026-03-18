@@ -13,7 +13,6 @@ export interface HighlightTargets {
   connectedNodes: Set<number>
   connectedLinks: Set<number>
   nodeAlphaTargets: Map<number, number>
-  edgeAlphaTargets: Map<number, number>
 }
 
 function areNumberSetsEqual(left: Set<number>, right: Set<number>) {
@@ -66,9 +65,7 @@ export function computeHighlightTargets(params: {
   hoveredNode: number | null
   links: GraphLinkTuple[]
   nodeIndexes: Iterable<number>
-  edgeIndexes: Iterable<number>
   dimNodeAlpha: number
-  dimEdgeAlpha: number
   getConnectedNodesForSelection: (selectedNodes: Set<number>) => Set<number>
   getConnectedLinksForSelection: (selectedNodes: Set<number>) => Set<number>
 }) {
@@ -79,9 +76,7 @@ export function computeHighlightTargets(params: {
     hoveredNode,
     links,
     nodeIndexes,
-    edgeIndexes,
     dimNodeAlpha,
-    dimEdgeAlpha,
     getConnectedNodesForSelection,
     getConnectedLinksForSelection,
   } = params
@@ -110,17 +105,10 @@ export function computeHighlightTargets(params: {
     )
   }
 
-  const edgeAlphaTargets = new Map<number, number>()
-  for (const index of edgeIndexes) {
-    const { isHighlighted, isHovered } = viewState.getEdgeFlags(index)
-    edgeAlphaTargets.set(index, isHighlighted || isHovered ? 1 : dimEdgeAlpha)
-  }
-
   return {
     connectedNodes,
     connectedLinks,
     nodeAlphaTargets,
-    edgeAlphaTargets,
   } satisfies HighlightTargets
 }
 
@@ -164,7 +152,6 @@ export function areHighlightTargetsEqual(
   return (
     areNumberSetsEqual(left.connectedNodes, right.connectedNodes) &&
     areNumberSetsEqual(left.connectedLinks, right.connectedLinks) &&
-    areNumberMapsEqual(left.nodeAlphaTargets, right.nodeAlphaTargets) &&
-    areNumberMapsEqual(left.edgeAlphaTargets, right.edgeAlphaTargets)
+    areNumberMapsEqual(left.nodeAlphaTargets, right.nodeAlphaTargets)
   )
 }

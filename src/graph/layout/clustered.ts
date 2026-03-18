@@ -51,7 +51,10 @@ function layoutClusterMembers(
   const result: GraphLayoutResult = new Map()
   const seedNode = input.nodes[seedIndex]
   result.set(seedIndex, [0, 0])
-  const radiusStep = Math.max(seedNode.width + input.gapX * 0.75, seedNode.height + input.gapY * 0.75)
+  const ringGap = Math.max(input.gapX, input.gapY) * 0.75
+  const baseRadiusStep = Math.max(seedNode.width + input.gapX * 0.75, seedNode.height + input.gapY * 0.75)
+  let previousRadius = 0
+  let previousHalfSpan = getNodeHalfSpan(seedNode)
 
   for (const distance of [...levels.keys()].sort((left, right) => left - right)) {
     if (distance === 0) {
@@ -61,19 +64,35 @@ function layoutClusterMembers(
     const ring = levels.get(distance) ?? []
     const step = (Math.PI * 2) / Math.max(ring.length, 1)
     ring.sort((left, right) => adjacency[right].size - adjacency[left].size || left - right)
+    const ringHalfSpan = Math.max(...ring.map((nodeIndex) => getNodeHalfSpan(input.nodes[nodeIndex])), 0)
+    const minRadiusFromPopulation = ring.length <= 1
+      ? ringHalfSpan + ringGap
+      : (ring.length * ((ringHalfSpan * 2) + ringGap)) / (Math.PI * 2)
+    const minRadiusFromSpacing = previousRadius + previousHalfSpan + ringHalfSpan + ringGap
+    const radius = Math.max(
+      distance * baseRadiusStep,
+      minRadiusFromPopulation,
+      minRadiusFromSpacing,
+    )
 
     ring.forEach((nodeIndex, order) => {
       const node = input.nodes[nodeIndex]
       const angle = -Math.PI / 2 + order * step
-      const radius = distance * radiusStep
       result.set(nodeIndex, [
         Math.cos(angle) * radius + radius - node.width / 2,
         Math.sin(angle) * radius + radius - node.height / 2,
       ])
     })
+
+    previousRadius = radius
+    previousHalfSpan = ringHalfSpan
   }
 
   return result
+}
+
+function getNodeHalfSpan(node: GraphLayoutInput['nodes'][number]) {
+  return Math.hypot(node.width / 2, node.height / 2)
 }
 
 function layoutComponentByClusters(input: GraphLayoutInput, component: number[]) {

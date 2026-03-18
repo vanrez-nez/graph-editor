@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
 import { GraphStore, NODE_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
+import type { LinkEndpointTuple } from '../graph/linkSlots'
 import { createEmptyGraph, createSampleGraph } from '../graph/sample'
 import type { EditorSelectionState, GraphEditor } from '../graph/editor'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
@@ -140,8 +141,15 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function removeNode(editor: GraphEditor) {
-    const s = graphStoreInstance.value
     if (selectedNodeIndex.value === null) return
+    if (editor.sliceActive) {
+      if (editor.removeSliceNode(selectedNodeIndex.value)) {
+        syncEditorSelection(editor.getSelectionState())
+        notify()
+      }
+      return
+    }
+    const s = graphStoreInstance.value
     snapshot()
     s.removeNode(selectedNodeIndex.value)
     editor.rebuild()
@@ -150,8 +158,15 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function removeLink(editor: GraphEditor) {
-    const s = graphStoreInstance.value
     if (selectedLinkIndex.value === null) return
+    if (editor.sliceActive) {
+      if (editor.removeSliceLink(selectedLinkIndex.value)) {
+        syncEditorSelection(editor.getSelectionState())
+        notify()
+      }
+      return
+    }
+    const s = graphStoreInstance.value
     const sourceNode = s.links[selectedLinkIndex.value]?.[0] ?? null
     snapshot()
     s.removeLink(selectedLinkIndex.value)
@@ -166,6 +181,13 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function removeLinkByIndex(linkIndex: number, editor: GraphEditor) {
+    if (editor.sliceActive) {
+      if (editor.removeSliceLink(linkIndex)) {
+        syncEditorSelection(editor.getSelectionState())
+        notify()
+      }
+      return
+    }
     const s = graphStoreInstance.value
     const sourceNode = s.links[linkIndex]?.[0] ?? null
     snapshot()
@@ -246,6 +268,12 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function updateRelation(linkIndex: number, value: string, editor: GraphEditor) {
+    if (editor.sliceActive) {
+      if (editor.updateSliceRelation(linkIndex, value)) {
+        notify()
+      }
+      return
+    }
     snapshotField('relation')
     const relIndex = graphStoreInstance.value.ensureRelationType(value)
     graphStoreInstance.value.links[linkIndex][1] = relIndex
@@ -413,7 +441,7 @@ export const useGraphStore = defineStore('graph', () => {
         relIndexSet.add(rel)
         links.push(
           endpoints
-            ? [indexList.indexOf(from), rel, indexList.indexOf(to), structuredClone(endpoints)]
+            ? [indexList.indexOf(from), rel, indexList.indexOf(to), cloneLinkEndpointTuple(endpoints)]
             : [indexList.indexOf(from), rel, indexList.indexOf(to)],
         )
       }
@@ -529,3 +557,10 @@ export const useGraphStore = defineStore('graph', () => {
     refresh,
   }
 })
+
+function cloneLinkEndpointTuple(endpoints: LinkEndpointTuple): LinkEndpointTuple {
+  return [
+    endpoints[0] ? [endpoints[0][0], endpoints[0][1]] : null,
+    endpoints[1] ? [endpoints[1][0], endpoints[1][1]] : null,
+  ]
+}

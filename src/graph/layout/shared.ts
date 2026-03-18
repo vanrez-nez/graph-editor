@@ -1,5 +1,7 @@
 import type { GraphLayoutInput, GraphLayoutLink, GraphLayoutNode, GraphLayoutResult } from './types'
 
+const LAYOUT_NODE_SEPARATION_GAP = 32
+
 export function buildOutgoing(nodeCount: number, links: GraphLayoutLink[]) {
   const outgoing = Array.from({ length: nodeCount }, () => [] as number[])
 
@@ -190,7 +192,7 @@ export function finalizeLayout(input: GraphLayoutInput, raw: GraphLayoutResult) 
     positions.set(index, [Math.round(x + deltaX), Math.round(y + deltaY)])
   }
 
-  return positions
+  return resolveLayoutOverlaps(input, positions)
 }
 
 export function getBounds(nodes: GraphLayoutNode[], positions: GraphLayoutResult) {
@@ -305,4 +307,142 @@ export function average(values: number[]) {
   }
 
   return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+function resolveLayoutOverlaps(input: GraphLayoutInput, positions: GraphLayoutResult) {
+  const resolved = new Map<number, [number, number]>()
+  const orderedNodes = [...input.nodes].sort((left, right) => {
+    const leftPosition = positions.get(left.index) ?? [left.x, left.y]
+    const rightPosition = positions.get(right.index) ?? [right.x, right.y]
+    if (leftPosition[1] !== rightPosition[1]) {
+      return leftPosition[1] - rightPosition[1]
+    }
+    if (leftPosition[0] !== rightPosition[0]) {
+      return leftPosition[0] - rightPosition[0]
+    }
+    return left.index - right.index
+  })
+
+  for (const node of orderedNodes) {
+    const basePosition = positions.get(node.index) ?? [node.x, node.y]
+    const resolvedPosition = findNearestNonOverlappingLayoutPosition(node, basePosition, orderedNodes, resolved)
+    resolved.set(node.index, resolvedPosition)
+  }
+
+  return resolved
+}
+
+function findNearestNonOverlappingLayoutPosition(
+  node: GraphLayoutNode,
+  basePosition: [number, number],
+  allNodes: GraphLayoutNode[],
+  resolved: Map<number, [number, number]>,
+) {
+  if (!doesLayoutPositionOverlap(node, basePosition, allNodes, resolved)) {
+    return basePosition
+  }
+
+  const stepX = Math.max(node.width / 2, LAYOUT_NODE_SEPARATION_GAP * 2)
+  const stepY = Math.max(node.height / 2, LAYOUT_NODE_SEPARATION_GAP * 2)
+
+  for (let ring = 1; ring <= 24; ring += 1) {
+    const candidates = buildLayoutRingCandidates(basePosition[0], basePosition[1], stepX, stepY, ring)
+    for (const candidate of candidates) {
+      if (!doesLayoutPositionOverlap(node, candidate, allNodes, resolved)) {
+        return candidate
+      }
+    }
+  }
+
+  return basePosition
+}
+
+function doesLayoutPositionOverlap(
+  node: GraphLayoutNode,
+  position: [number, number],
+  allNodes: GraphLayoutNode[],
+  resolved: Map<number, [number, number]>,
+) {
+  const bounds = createExpandedLayoutBounds(position[0], position[1], node.width, node.height)
+
+  for (const otherNode of allNodes) {
+    if (otherNode.index === node.index) {
+      continue
+    }
+
+    const otherPosition = resolved.get(otherNode.index)
+    if (!otherPosition) {
+      continue
+    }
+
+    if (rectsOverlap(bounds, createExpandedLayoutBounds(otherPosition[0], otherPosition[1], otherNode.width, otherNode.height))) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function createExpandedLayoutBounds(x: number, y: number, width: number, height: number) {
+  const inset = LAYOUT_NODE_SEPARATION_GAP / 2
+  return {
+    x: x - inset,
+    y: y - inset,
+    width: width + LAYOUT_NODE_SEPARATION_GAP,
+    height: height + LAYOUT_NODE_SEPARATION_GAP,
+  }
+}
+
+function rectsOverlap(
+  left: { x: number, y: number, width: number, height: number },
+  right: { x: number, y: number, width: number, height: number },
+) {
+  return (
+    left.x < right.x + right.width &&
+    left.x + left.width > right.x &&
+    left.y < right.y + right.height &&
+    left.y + left.height > right.y
+  )
+}
+
+function buildLayoutRingCandidates(
+  baseX: number,
+  baseY: number,
+  stepX: number,
+  stepY: number,
+  ring: number,
+) {
+  const candidates: Array<[number, number]> = []
+
+  for (let dx = -ring; dx <= ring; dx += 1) {
+    for (let dy = -ring; dy <= ring; dy += 1) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) {
+        continue
+      }
+
+      candidates.push([
+        Math.round(baseX + stepX * dx),
+        Math.round(baseY + stepY * dy),
+      ])
+    }
+  }
+
+  candidates.sort((left, right) => {
+    const leftDx = left[0] - baseX
+    const leftDy = left[1] - baseY
+    const rightDx = right[0] - baseX
+    const rightDy = right[1] - baseY
+    const leftDistance = leftDx * leftDx + leftDy * leftDy
+    const rightDistance = rightDx * rightDx + rightDy * rightDy
+
+    if (leftDistance !== rightDistance) {
+      return leftDistance - rightDistance
+    }
+    if (left[1] !== right[1]) {
+      return left[1] - right[1]
+    }
+    return left[0] - right[0]
+  })
+
+  return candidates
 }

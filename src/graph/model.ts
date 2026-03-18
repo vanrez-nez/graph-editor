@@ -3,6 +3,7 @@ import {
   normalizeLinkEndpointTuple,
   serializeLinkEndpoints,
   type LinkEndpointPreferences,
+  type LinkEndpointPointTuple,
   type LinkEndpointTuple,
 } from './linkSlots'
 import { isLegacyDefaultSlotConfig, resolveSlotConfig, type SlotConfig } from './slotGeometry'
@@ -101,7 +102,7 @@ export class GraphLink {
   constructor(index: number, tuple: GraphLinkTuple) {
     this.index = index
     this.original = tuple[3]
-      ? [tuple[0], tuple[1], tuple[2], structuredClone(tuple[3])]
+      ? [tuple[0], tuple[1], tuple[2], cloneLinkEndpointTuple(tuple[3])]
       : [tuple[0], tuple[1], tuple[2]]
     this.from = tuple[0]
     this.rel = tuple[1]
@@ -499,7 +500,7 @@ export class GraphStore {
       nd: this.data.nd.map(([id, title, description, [x, y]]) => [id, title, description, [x, y]]),
       ln: this.data.ln.map(([from, rel, to, endpoints]) => (
         endpoints
-          ? [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0], structuredClone(endpoints)]
+          ? [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0], cloneLinkEndpointTuple(endpoints)]
           : [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0]]
       )),
       cfg: this.data.cfg ? cloneGraphConfig(this.data.cfg) : undefined,
@@ -693,6 +694,17 @@ function cloneGraphConfig(config: GraphConfig): GraphConfig {
   }
 
   return cloned
+}
+
+function cloneLinkEndpointTuple(endpoints: LinkEndpointTuple): LinkEndpointTuple {
+  return [
+    cloneEndpointPoint(endpoints[0]),
+    cloneEndpointPoint(endpoints[1]),
+  ]
+}
+
+function cloneEndpointPoint(point: LinkEndpointPointTuple | null): LinkEndpointPointTuple | null {
+  return point ? [point[0], point[1]] : null
 }
 
 function normalizeIo(input: unknown): [string, string] {

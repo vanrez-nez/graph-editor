@@ -12,7 +12,8 @@ const editor = inject<Ref<GraphEditor | null>>('editor')!
 const { selectedNodeIndex } = storeToRefs(graph)
 
 const nodeIndex = computed(() => selectedNodeIndex.value!)
-const node = computed(() => editor.value?.getNodeData(nodeIndex.value) ?? graph.graphStoreInstance.nodes[nodeIndex.value])
+const activeStore = computed(() => editor.value?.getStore() ?? graph.getStore())
+const node = computed(() => editor.value?.getNodeData(nodeIndex.value) ?? activeStore.value.nodes[nodeIndex.value])
 const trashHtml = createElement(Trash2).outerHTML
 
 function removeNode() {
@@ -27,7 +28,7 @@ const nodeId = computed({
   get: () => node.value?.[0] ?? '',
   set: (val: string) => {
     const trimmed = val.trim()
-    if (!trimmed || graph.graphStoreInstance.hasNodeId(trimmed, nodeIndex.value)) return
+    if (!trimmed || activeStore.value.hasNodeId(trimmed, nodeIndex.value)) return
     graph.snapshotField('node-id')
     if (editor.value?.sliceActive) {
       editor.value.updateSliceNodeDraft(nodeIndex.value, { id: trimmed })
@@ -63,11 +64,11 @@ const nodeDescription = computed({
 
 const nodeIdInvalid = computed(() => {
   const val = node.value?.[0]?.trim()
-  return !val || graph.graphStoreInstance.hasNodeId(val, nodeIndex.value)
+  return !val || activeStore.value.hasNodeId(val, nodeIndex.value)
 })
 
-const outgoing = computed(() => graph.graphStoreInstance.outgoing[nodeIndex.value] ?? [])
-const incoming = computed(() => graph.graphStoreInstance.incoming[nodeIndex.value] ?? [])
+const outgoing = computed(() => activeStore.value.outgoing[nodeIndex.value] ?? [])
+const incoming = computed(() => activeStore.value.incoming[nodeIndex.value] ?? [])
 
 const connectionTabs = ['Outgoing', 'Incoming']
 const activeConnectionTab = ref('Outgoing')
