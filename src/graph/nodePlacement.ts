@@ -2,7 +2,7 @@ import { Rectangle } from 'pixi.js'
 import type { GraphNodeTuple } from './model'
 
 export const NODE_SEPARATION_GAP = 32
-const AXIS_INTENT_SLOP = 24
+const SNAP_COLLISION_MAGNET_THRESHOLD = 128
 
 export function intersectsRect(a: Rectangle, b: Rectangle) {
   return (
@@ -28,22 +28,18 @@ export function resolveNodeGroupMove(params: {
     return [deltaX, deltaY]
   }
 
-  const horizontalFirst = resolveAxisConstrainedMove(params, ['x', 'y'], deltaX, deltaY)
-  const verticalFirst = resolveAxisConstrainedMove(params, ['y', 'x'], deltaX, deltaY)
-  const absoluteDeltaX = Math.abs(deltaX)
-  const absoluteDeltaY = Math.abs(deltaY)
-
-  if (absoluteDeltaX >= absoluteDeltaY + AXIS_INTENT_SLOP) {
-    return horizontalFirst
+  const nearestCandidate = findNearestAxisAdjustedMove(
+    params,
+    deltaX,
+    deltaY,
+    SNAP_COLLISION_MAGNET_THRESHOLD,
+  )
+  if (nearestCandidate) {
+    return nearestCandidate
   }
 
-  if (absoluteDeltaY >= absoluteDeltaX + AXIS_INTENT_SLOP) {
-    return verticalFirst
-  }
-
-  return scoreMove(horizontalFirst, deltaX, deltaY) >= scoreMove(verticalFirst, deltaX, deltaY)
-    ? horizontalFirst
-    : verticalFirst
+  return findNearestAxisAdjustedMove(params, deltaX, deltaY, Number.POSITIVE_INFINITY)
+    ?? [0, 0]
 }
 
 export function wouldOverlapNodeGroup(params: {
@@ -122,16 +118,7 @@ export function findNearestFreeNodePosition(params: {
   const stepY = Math.max(height / 2, NODE_SEPARATION_GAP * 2)
 
   for (let ring = 1; ring <= maxRing; ring += 1) {
-    const candidates: Array<[number, number]> = [
-      [baseX + stepX * ring, baseY],
-      [baseX + stepX * ring, baseY + stepY * ring],
-      [baseX, baseY + stepY * ring],
-      [baseX - stepX * ring, baseY + stepY * ring],
-      [baseX - stepX * ring, baseY],
-      [baseX - stepX * ring, baseY - stepY * ring],
-      [baseX, baseY - stepY * ring],
-      [baseX + stepX * ring, baseY - stepY * ring],
-    ]
+    const candidates = buildRingCandidates(baseX, baseY, stepX, stepY, ring)
 
     for (const [candidateX, candidateY] of candidates) {
       const snappedX = snap(candidateX)
@@ -150,7 +137,7 @@ export function findNearestFreeNodePosition(params: {
     }
   }
 
-  return [snap(baseX + stepX), snap(baseY + stepY)] as [number, number]
+  return [baseX, baseY] as [number, number]
 }
 
 export function wouldNodeOverlapAtPosition(params: {
@@ -182,78 +169,6 @@ export function wouldNodeOverlapAtPosition(params: {
   return false
 }
 
-function resolveAxisConstrainedMove(
-  params: Parameters<typeof wouldOverlapNodeGroup>[0],
-  order: Array<'x' | 'y'>,
-  deltaX: number,
-  deltaY: number,
-) {
-  let resolvedX = 0
-  let resolvedY = 0
-
-  for (const axis of order) {
-    if (axis === 'x') {
-      resolvedX = resolveAxisDelta(params, deltaX, resolvedX, resolvedY, 'x')
-      continue
-    }
-
-    resolvedY = resolveAxisDelta(params, deltaY, resolvedX, resolvedY, 'y')
-  }
-
-  return [resolvedX, resolvedY] as [number, number]
-}
-
-function resolveAxisDelta(
-  params: Parameters<typeof wouldOverlapNodeGroup>[0],
-  targetDelta: number,
-  fixedX: number,
-  fixedY: number,
-  axis: 'x' | 'y',
-) {
-  if (targetDelta === 0) {
-    return 0
-  }
-
-  const testMove = (nextDelta: number) => wouldOverlapNodeGroup({
-    ...params,
-    deltaX: axis === 'x' ? nextDelta : fixedX,
-    deltaY: axis === 'y' ? nextDelta : fixedY,
-  })
-
-  if (!testMove(targetDelta)) {
-    return targetDelta
-  }
-
-  let low = 0
-  let high = 1
-  let best = 0
-
-  for (let iteration = 0; iteration < 12; iteration += 1) {
-    const mid = (low + high) / 2
-    const testDelta = targetDelta * mid
-    if (testMove(testDelta)) {
-      high = mid
-      continue
-    }
-
-    low = mid
-    best = testDelta
-  }
-
-  return best
-}
-
-function scoreMove(
-  resolved: [number, number],
-  targetX: number,
-  targetY: number,
-) {
-  const [resolvedX, resolvedY] = resolved
-  const distanceScore = Math.abs(resolvedX) + Math.abs(resolvedY)
-  const fidelityScore = (Math.abs(targetX - resolvedX) + Math.abs(targetY - resolvedY)) * -0.001
-  return distanceScore + fidelityScore
-}
-
 function createExpandedNodeBounds(x: number, y: number, width: number, height: number) {
   return expandRect(new Rectangle(x, y, width, height), NODE_SEPARATION_GAP)
 }
@@ -266,4 +181,158 @@ function expandRect(rect: Rectangle, padding: number) {
     rect.width + padding,
     rect.height + padding,
   )
+}
+
+function findNearestAxisAdjustedMove(
+  params: Parameters<typeof wouldOverlapNodeGroup>[0],
+  targetDeltaX: number,
+  targetDeltaY: number,
+  maxJump: number,
+) {
+  const movingSet = new Set(params.nodeIndexes)
+  const staticIndexes = params.candidateNodeIndexes ?? params.nodes.map((_, index) => index)
+  const candidateMoves = new Map<string, [number, number]>()
+
+  for (const nodeIndex of params.nodeIndexes) {
+    const [originX, originY] = params.originPositions.get(nodeIndex) ?? params.nodes[nodeIndex][3]
+    const movingWidth = params.getNodeWidth(nodeIndex)
+    const movingHeight = params.getNodeHeight(nodeIndex)
+    const targetRect = createExpandedNodeBounds(
+      originX + targetDeltaX,
+      originY + targetDeltaY,
+      movingWidth,
+      movingHeight,
+    )
+
+    for (const otherIndex of staticIndexes) {
+      if (movingSet.has(otherIndex)) {
+        continue
+      }
+
+      const [, , , [otherX, otherY]] = params.nodes[otherIndex]
+      const otherWidth = params.getNodeWidth(otherIndex)
+      const otherHeight = params.getNodeHeight(otherIndex)
+      const otherRect = createExpandedNodeBounds(
+        otherX,
+        otherY,
+        otherWidth,
+        otherHeight,
+      )
+
+      if (!intersectsRect(targetRect, otherRect)) {
+        continue
+      }
+
+      const leftX = otherX - movingWidth - NODE_SEPARATION_GAP
+      const rightX = otherX + otherWidth + NODE_SEPARATION_GAP
+      const topY = otherY - movingHeight - NODE_SEPARATION_GAP
+      const bottomY = otherY + otherHeight + NODE_SEPARATION_GAP
+
+      const deltaLeft = leftX - originX
+      const deltaRight = rightX - originX
+      const deltaTop = topY - originY
+      const deltaBottom = bottomY - originY
+
+      candidateMoves.set(`${deltaLeft}:${targetDeltaY}`, [deltaLeft, targetDeltaY])
+      candidateMoves.set(`${deltaRight}:${targetDeltaY}`, [deltaRight, targetDeltaY])
+      candidateMoves.set(`${targetDeltaX}:${deltaTop}`, [targetDeltaX, deltaTop])
+      candidateMoves.set(`${targetDeltaX}:${deltaBottom}`, [targetDeltaX, deltaBottom])
+    }
+  }
+
+  const rankedMoves = [...candidateMoves.values()].sort((left, right) =>
+    scoreMove(right, targetDeltaX, targetDeltaY) - scoreMove(left, targetDeltaX, targetDeltaY),
+  )
+
+  for (const [candidateDeltaX, candidateDeltaY] of rankedMoves) {
+    const changedX = candidateDeltaX !== targetDeltaX
+    const changedY = candidateDeltaY !== targetDeltaY
+    const jumpX = Math.abs(candidateDeltaX - targetDeltaX)
+    const jumpY = Math.abs(candidateDeltaY - targetDeltaY)
+    console.debug('[nodePlacement] magnet-threshold-check', {
+      targetDeltaX,
+      targetDeltaY,
+      candidateDeltaX,
+      candidateDeltaY,
+      jumpX,
+      jumpY,
+      maxJump,
+      changedAxis: changedX ? 'x' : changedY ? 'y' : 'none',
+      comparedDistance: changedX ? jumpX : changedY ? jumpY : 0,
+    })
+
+    if (changedX && jumpX > maxJump) {
+      continue
+    }
+    if (changedY && jumpY > maxJump) {
+      continue
+    }
+
+    if (!wouldOverlapNodeGroup({ ...params, deltaX: candidateDeltaX, deltaY: candidateDeltaY })) {
+      return [candidateDeltaX, candidateDeltaY] as [number, number]
+    }
+  }
+
+  return null
+}
+
+function scoreMove(
+  resolved: [number, number],
+  targetX: number,
+  targetY: number,
+) {
+  const [resolvedX, resolvedY] = resolved
+  const errorX = targetX - resolvedX
+  const errorY = targetY - resolvedY
+  const distanceError = errorX * errorX + errorY * errorY
+  const axisError = Math.abs(errorX) + Math.abs(errorY)
+
+  return -(distanceError * 1000 + axisError)
+}
+
+function buildRingCandidates(
+  baseX: number,
+  baseY: number,
+  stepX: number,
+  stepY: number,
+  ring: number,
+) {
+  const candidates: Array<[number, number]> = []
+
+  for (let dx = -ring; dx <= ring; dx += 1) {
+    for (let dy = -ring; dy <= ring; dy += 1) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) {
+        continue
+      }
+
+      candidates.push([baseX + stepX * dx, baseY + stepY * dy])
+    }
+  }
+
+  candidates.sort((left, right) => {
+    const leftDx = left[0] - baseX
+    const leftDy = left[1] - baseY
+    const rightDx = right[0] - baseX
+    const rightDy = right[1] - baseY
+    const leftDistance = leftDx * leftDx + leftDy * leftDy
+    const rightDistance = rightDx * rightDx + rightDy * rightDy
+
+    if (leftDistance !== rightDistance) {
+      return leftDistance - rightDistance
+    }
+
+    const leftAxisBias = Math.abs(leftDx) + Math.abs(leftDy)
+    const rightAxisBias = Math.abs(rightDx) + Math.abs(rightDy)
+    if (leftAxisBias !== rightAxisBias) {
+      return leftAxisBias - rightAxisBias
+    }
+
+    if (left[1] !== right[1]) {
+      return left[1] - right[1]
+    }
+
+    return left[0] - right[0]
+  })
+
+  return candidates
 }

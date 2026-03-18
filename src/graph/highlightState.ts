@@ -16,6 +16,34 @@ export interface HighlightTargets {
   edgeAlphaTargets: Map<number, number>
 }
 
+function areNumberSetsEqual(left: Set<number>, right: Set<number>) {
+  if (left.size !== right.size) {
+    return false
+  }
+
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false
+    }
+  }
+
+  return true
+}
+
+function areNumberMapsEqual(left: Map<number, number>, right: Map<number, number>) {
+  if (left.size !== right.size) {
+    return false
+  }
+
+  for (const [key, value] of left) {
+    if (right.get(key) !== value) {
+      return false
+    }
+  }
+
+  return true
+}
+
 export function getEffectiveSelectedNodeSet(
   selectedNodes: Set<number>,
   selectedNode: number | null,
@@ -126,5 +154,17 @@ export function isSameHoveredSlot(
     current?.nodeIndex === next?.nodeIndex &&
     current?.side === next?.side &&
     current?.slotIndex === next?.slotIndex
+  )
+}
+
+export function areHighlightTargetsEqual(
+  left: HighlightTargets,
+  right: HighlightTargets,
+) {
+  return (
+    areNumberSetsEqual(left.connectedNodes, right.connectedNodes) &&
+    areNumberSetsEqual(left.connectedLinks, right.connectedLinks) &&
+    areNumberMapsEqual(left.nodeAlphaTargets, right.nodeAlphaTargets) &&
+    areNumberMapsEqual(left.edgeAlphaTargets, right.edgeAlphaTargets)
   )
 }

@@ -8,32 +8,21 @@ import {
 } from 'pixi.js'
 import { GraphLink, GraphNode, GraphStore, NODE_HEIGHT, NODE_MAX_HEIGHT, NODE_WIDTH, type GraphNodeTuple } from './model'
 import {
-  SIDE_ORDER,
   buildConnectorAssignments,
   getRenderedSlotCount as resolveRenderedSlotCount,
   type ConnectorAssignment,
-  type LinkRole,
   type SlotSide,
 } from './linkSlots'
 import {
   buildPreviewRouteSegments,
-  routeEdgeSegments,
-  type EdgeEndpoint,
 } from './edgeRouting'
-import { createEdgeHitArea } from './edgeHitArea'
 import {
-  createSlotDragState,
   getDraggedExistingLinkEndpoints,
   resolveSlotDragResolution,
   shouldStartSlotDrag,
   type SlotDragState,
-  type SlotEndpointAssignment,
 } from './slotDrag'
 import {
-  getBorderSlotPosition,
-  getSlotHitSize,
-  getSlotMarkerSize,
-  groupConnectorAssignmentsBySlot,
   type SlotDragTarget,
   type SlotPointerTarget,
 } from './slotHitTesting'
@@ -44,10 +33,8 @@ import {
   groupByCoordinate,
   detectCollisions,
   computeOffsetPlans,
-  applyOffsetPlans,
 } from './overlap'
 import {
-  intersectsRect,
   resolveNodeGroupMove,
 } from './nodePlacement'
 import {
@@ -56,6 +43,7 @@ import {
   getMarqueeSelection,
 } from './selection'
 import {
+  areHighlightTargetsEqual,
   computeHighlightTargets,
   type HoveredSlotState,
 } from './highlightState'
@@ -72,22 +60,8 @@ import { getVisibleGridStep } from './grid'
 import {
   computeEdgeRenderStyle,
   computeNodeFrameStyle,
-  renderEdgeSegments,
-  renderNodeFrameBackground,
   renderPreviewSegments,
-  renderSlotMarkers,
-  type SlotMarkerState,
 } from './graphRendering'
-import {
-  clearSlotLayer,
-  createEdgeView,
-  createNodeView,
-  createSlotHitArea,
-  destroyEdgeView,
-  destroyNodeView,
-  type EdgeView,
-  type NodeView,
-} from './graphScene'
 import {
   createMarqueeState,
   createNodeDragState,
@@ -110,7 +84,6 @@ import {
   finishPanInteraction,
   finishSlotDragInteraction,
   getInteractionKind,
-  getInteractionTransitionEffects,
   getMarqueeState,
   getNodeDragState,
   getPanState,
@@ -139,13 +112,13 @@ import {
   type EditorInteractionActor,
   type EditorInteractionState,
 } from './editorInteractionMachine'
-import { buildEditorGraphViewState } from './editorViewState'
+import { areNodeRenderStatesEqual, buildEditorGraphViewState } from './editorViewState'
+import { GraphEditorConnection } from './editorConnection'
+import { GraphEditorNode } from './editorNode'
 import { buildNodeDragPlan } from './nodeDragFlow'
 import {
   getChangedSlotTargetNodeIndexes,
   getDragTargetColor,
-  getFixedSlotEndpointAssignment,
-  getSlotAnchor,
 } from './slotInteraction'
 import {
   buildSliceGraph,
@@ -237,10 +210,9 @@ export class GraphEditor {
   private readonly marqueeOverlay = new Graphics()
   private readonly edgeLayer = new Container()
   private readonly nodeLayer = new Container()
-  private readonly nodeViews = new Map<number, NodeView>()
-  private readonly edgeViews = new Map<number, EdgeView>()
+  private readonly nodeViews = new Map<number, GraphEditorNode>()
+  private readonly edgeViews = new Map<number, GraphEditorConnection>()
   private readonly connectorAssignments = new Map<number, Record<SlotSide, ConnectorAssignment[]>>()
-  private readonly slotSelectionCycle = new Map<string, number>()
   private readonly queuedEdges: number[] = []
   private readonly queuedEdgeSet = new Set<number>()
   private sliceState: SliceState | null = null
@@ -617,9 +589,9 @@ export class GraphEditor {
 
     const [, title] = node
     const [x, y] = this.getNodePosition(index)
-    view.container.position.set(x, y)
+    view.setPosition(x, y)
     this.invalidateNodeTransform(index)
-    view.title.text = title
+    view.setTitle(title)
     this.invalidateConnectorAssignments(index)
     this.updateNodeLayout(index)
     this.redrawNodeFrame(index)
@@ -639,7 +611,7 @@ export class GraphEditor {
     }
 
     for (const view of this.edgeViews.values()) {
-      view.graphics.destroy()
+      view.destroy()
     }
     this.edgeViews.clear()
     this.connectorAssignments.clear()
@@ -699,10 +671,10 @@ export class GraphEditor {
 
   private clearScene() {
     for (const view of this.nodeViews.values()) {
-      destroyNodeView(view)
+      view.destroy()
     }
     for (const view of this.edgeViews.values()) {
-      destroyEdgeView(view)
+      view.destroy()
     }
     this.nodeViews.clear()
     this.edgeViews.clear()
@@ -724,7 +696,7 @@ export class GraphEditor {
     for (const index of this.getVisibleNodeIndexes()) {
       const [, titleValue] = this.getGraphNodes()[index]
       const [x, y] = this.getNodePosition(index)
-      const view = createNodeView({
+      const node = new GraphEditorNode({
         index,
         title: titleValue,
         x,
@@ -759,7 +731,7 @@ export class GraphEditor {
             this.applyNodeSelection(selection.selectedNodes, selection.selectedNodeIndex)
           } else if (action === 'slot-drag' && slotDrag) {
             if (slotDrag.linkIndex !== null) {
-              this.applyLinkSelection(slotDrag.linkIndex)
+              this.applyLinkSelection(slotDrag.linkIndex, false)
             }
           }
           this.updateCanvasCursor()
@@ -785,8 +757,8 @@ export class GraphEditor {
         },
       })
 
-      this.nodeViews.set(index, view)
-      this.nodeLayer.addChild(view.container)
+      this.nodeViews.set(index, node)
+      node.attachTo(this.nodeLayer)
       this.updateNodeLayout(index)
       this.redrawNodeFrame(index)
     }
@@ -794,7 +766,7 @@ export class GraphEditor {
 
   private buildEdges() {
     for (const index of this.getVisibleLinkIndexes()) {
-      const view = createEdgeView({
+      const connection = new GraphEditorConnection({
         index,
         onHoverStart: () => {
           this.setHoveredLink(index)
@@ -812,122 +784,105 @@ export class GraphEditor {
         },
       })
 
-      this.edgeViews.set(index, view)
-      this.edgeLayer.addChild(view.graphics)
+      this.edgeViews.set(index, connection)
+      connection.attachTo(this.edgeLayer)
       this.enqueueEdgeRoute(index)
     }
   }
 
   private redrawNodeFrame(index: number) {
-    const view = this.nodeViews.get(index)
-    if (!view) {
+    const node = this.nodeViews.get(index)
+    if (!node) {
       return
     }
-    const nodeHeight = view.height
     const viewState = this.getEditorGraphViewState()
     const frameStyle = computeNodeFrameStyle(viewState.getNodeFlags(index))
     const interactionUi = resolveInteractionUiState(this.interactionState)
-
-    renderNodeFrameBackground(view.frame, nodeHeight, frameStyle, this.getNodeWidth(index))
     const nodeSlotsActive = viewState.isNodeSlotActive(index)
-    const slotsVisible = nodeSlotsActive && interactionUi.slotVisualsVisible
-    const slotHitAreasActive = nodeSlotsActive && interactionUi.slotHitAreasActive
-    this.drawSlotMarkers(index, view.frame, slotsVisible)
-    if (view.slotsActive !== slotHitAreasActive) {
-      view.slotsActive = slotHitAreasActive
-      this.redrawSlotHitAreas(index, slotHitAreasActive)
-    }
-
-    view.title.visible = true
-
-  }
-
-  private redrawSlotHitAreas(index: number, active: boolean) {
-    const view = this.nodeViews.get(index)
-    if (!view) {
-      return
-    }
-
-    clearSlotLayer(view)
-
-    if (!active) {
-      return
-    }
-
     const sideAssignments = this.getConnectorAssignments(index)
-
-    SIDE_ORDER.forEach((side, sideIndex) => {
-      const assignments = sideAssignments[side]
-      const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
-      const markerSize = getSlotMarkerSize(side, slotCount, this.getNodeHeight(index))
-      const grouped = groupConnectorAssignmentsBySlot(assignments)
-
-      for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
-        const slotAssignments = grouped.get(slotIndex) ?? []
-        const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
-        const hitSize = getSlotHitSize(markerSize)
-        const hit = createSlotHitArea({
-          pointX: point.x,
-          pointY: point.y,
-          hitSize,
-          slotAssignments,
-          onPointerDown: (event) => {
-            const slotDrag = this.createSlotDragState(index, side, slotIndex, slotAssignments, event)
-            if (beginNodePointerInteraction(this.interactionActor, {
-              drag: this.createNodeDragState(index, event),
-              slotDrag,
-            }) === 'slot-drag') {
-              if (slotDrag.linkIndex !== null) {
-                this.applyLinkSelection(slotDrag.linkIndex)
-              }
-              this.updateCanvasCursor()
-            }
-          },
-          onPointerOver: () => {
-            this.setHoveredSlot({ nodeIndex: index, side, slotIndex })
-          },
-          onPointerOut: () => {
-            this.setHoveredSlot(null)
-          },
-          onPointerTap: (_event) => {
-            if (!this.slotDragState?.moved) {
-              this.selectSlotConnection(index, side, slotIndex, slotAssignments)
-            }
-          },
-        })
-        view.slotLayer.addChild(hit)
-      }
+    node.render({
+      frameStyle,
+      slotsVisible: nodeSlotsActive && interactionUi.slotVisualsVisible,
+      slotHitAreasActive: nodeSlotsActive && interactionUi.slotHitAreasActive,
+      zoom: this.zoom,
+      minZoom: MIN_ZOOM,
+      sideAssignments,
+      slotFlags: viewState.getSlotFlags(index),
+      dragTargetColor: this.getDragTargetColor(),
+      inputConnectorColor: this.store.inputConnectorColor,
+      outputConnectorColor: this.store.outputConnectorColor,
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      onSlotPointerDown: (side, slotIndex, slotAssignments, event) => {
+        const slotDrag = this.createSlotDragState(index, side, slotIndex, slotAssignments, event)
+        if (beginNodePointerInteraction(this.interactionActor, {
+          drag: this.createNodeDragState(index, event),
+          slotDrag,
+        }) === 'slot-drag') {
+          if (slotDrag.linkIndex !== null) {
+            this.applyLinkSelection(slotDrag.linkIndex, false)
+          }
+          this.updateCanvasCursor()
+        }
+      },
+      onSlotPointerOver: (side, slotIndex) => {
+        this.setHoveredSlot({ nodeIndex: index, side, slotIndex })
+      },
+      onSlotPointerOut: () => {
+        this.setHoveredSlot(null)
+      },
+      onSlotPointerTap: (side, slotIndex, slotAssignments) => {
+        if (!this.slotDragState?.moved) {
+          this.selectSlotConnection(index, side, slotIndex, slotAssignments)
+        }
+      },
     })
   }
 
   private redrawEdge(index: number, recomputeRoute = false) {
     const link = this.store.links[index]
-    const view = this.edgeViews.get(index)
-    if (!link || !view) {
+    const connection = this.edgeViews.get(index)
+    if (!link || !connection) {
       return
     }
-
-    for (const child of view.graphics.removeChildren()) {
-      child.destroy()
-    }
-    view.graphics.clear()
-
-    view.graphics.visible = true
 
     const [fromIndex, relIndex, toIndex] = link
     const fromNode = this.store.nodes[fromIndex]
     const toNode = this.store.nodes[toIndex]
-    if (!fromNode || !toNode) {
+    const sourceNodeView = this.nodeViews.get(fromIndex)
+    const targetNodeView = this.nodeViews.get(toIndex)
+    if (!fromNode || !toNode || !sourceNodeView || !targetNodeView) {
       return
     }
 
     const dragEndpoints = this.getActiveDraggedLinkEndpoints(index)
-    const sourceSlot = dragEndpoints?.source ?? this.getSlotAnchor(fromIndex, toIndex, index, 'source')
-    const targetSlot = dragEndpoints?.target ?? this.getSlotAnchor(toIndex, fromIndex, index, 'target')
+    const [fromX, fromY] = this.getNodePosition(fromIndex)
+    const [toX, toY] = this.getNodePosition(toIndex)
+    const sourceSlot = dragEndpoints?.source ?? sourceNodeView.resolveLinkEndpoint({
+      nodes: this.getGraphNodes(),
+      otherNodeIndex: toIndex,
+      linkIndex: index,
+      role: 'source',
+      nodeX: fromX,
+      nodeY: fromY,
+      sideAssignments: this.getConnectorAssignments(fromIndex),
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
+    })
+    const targetSlot = dragEndpoints?.target ?? targetNodeView.resolveLinkEndpoint({
+      nodes: this.getGraphNodes(),
+      otherNodeIndex: fromIndex,
+      linkIndex: index,
+      role: 'target',
+      nodeX: toX,
+      nodeY: toY,
+      sideAssignments: this.getConnectorAssignments(toIndex),
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
+    })
 
-    if (recomputeRoute || dragEndpoints !== null || !view.segments.length) {
+    if (recomputeRoute || dragEndpoints !== null || !connection.hasSegments()) {
       const routeNodes = this.getRouteNodes()
-      view.segments = routeEdgeSegments({
+      connection.resolveRoute({
         source: sourceSlot,
         target: targetSlot,
         nodes: routeNodes.nodes,
@@ -935,8 +890,6 @@ export class GraphEditor {
         getNodeHeight: (nodeIndex) => routeNodes.getNodeHeight(nodeIndex),
       })
     }
-    const segments = view.segments
-    view.graphics.hitArea = createEdgeHitArea(segments, EDGE_HIT_TOLERANCE)
 
     const viewState = this.getEditorGraphViewState()
     const relationColor = this.store.getRelationColor(relIndex)
@@ -949,8 +902,12 @@ export class GraphEditor {
       hasContext,
       dashed,
     })
-    const renderState = renderEdgeSegments(view.graphics, segments, edgeStyle, this.dashOffset)
-    view.bounds = renderState.bounds
+    connection.render({
+      segments: connection.getSegments(),
+      style: edgeStyle,
+      dashOffset: this.dashOffset,
+      hitTolerance: EDGE_HIT_TOLERANCE,
+    })
   }
 
   private installInteraction() {
@@ -963,15 +920,12 @@ export class GraphEditor {
   }
 
   private createNodeDragState(index: number, event: FederatedPointerEvent, nodeIndexes = [...this.getSelectedNodeSet()]) {
-    const worldPoint = this.screenToWorld(event.global.x, event.global.y)
     return createNodeDragState({
       nodeIndex: index,
       nodeIndexes,
       pointerId: event.pointerId,
       startScreenX: event.global.x,
       startScreenY: event.global.y,
-      worldX: worldPoint.x,
-      worldY: worldPoint.y,
       nodes: this.getGraphNodes(),
     })
   }
@@ -983,101 +937,39 @@ export class GraphEditor {
     slotAssignments: ConnectorAssignment[],
     event: FederatedPointerEvent,
   ) {
+    const nodeView = this.nodeViews.get(nodeIndex)
+    if (!nodeView) {
+      throw new Error(`Missing editor node ${nodeIndex}.`)
+    }
+
     const [nx, ny] = this.getNodePosition(nodeIndex)
-    const sideIndex = SIDE_ORDER.indexOf(side)
     const allAssignments = this.getConnectorAssignments(nodeIndex)
-    const slotCount = this.getRenderedSlotCount(sideIndex, allAssignments[side])
-    const localPoint = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(nodeIndex))
-    const anchorX = nx + localPoint.x
-    const anchorY = ny + localPoint.y
-
-    const slotAssignmentsAtSource = this.getSlotAssignmentsForSource(nodeIndex, side, slotIndex, slotAssignments)
-    const assignment = this.getDraggedSlotAssignment(slotAssignmentsAtSource)
-    const role: LinkRole = assignment
-      ? assignment.role
-      : (side === 'left' || side === 'top' ? 'target' : 'source')
-    const linkIndex = assignment?.linkIndex ?? null
-    const relIndex = linkIndex !== null
-      ? this.store.links[linkIndex][1]
-      : (this.store.relationTypes[0] ? 0 : -1)
-
-    return createSlotDragState({
+    return nodeView.beginSlotDrag({
+      side,
+      slotIndex,
+      slotAssignments,
       pointerId: event.pointerId,
-      sourceNodeIndex: nodeIndex,
-      sourceSide: side,
-      sourceSlotIndex: slotIndex,
-      role,
-      linkIndex,
-      relIndex,
-      anchorX,
-      anchorY,
+      selectedLinkIndex: getInteractionSelectedLink(this.interactionState),
+      nodeX: nx,
+      nodeY: ny,
+      sideAssignments: allAssignments,
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      fallbackRelationIndex: this.store.relationTypes[0] ? 0 : -1,
+      getRelationIndex: (linkIndex) => this.store.links[linkIndex]?.[1] ?? -1,
     })
-  }
-
-  private getSlotAssignmentsForSource(
-    nodeIndex: number,
-    side: SlotSide,
-    slotIndex: number,
-    fallbackAssignments: ConnectorAssignment[],
-  ) {
-    if (fallbackAssignments.length > 0) {
-      return fallbackAssignments
-    }
-
-    const grouped = groupConnectorAssignmentsBySlot(this.getConnectorAssignments(nodeIndex)[side])
-    return grouped.get(slotIndex) ?? []
-  }
-
-  private getDraggedSlotAssignment(assignments: ConnectorAssignment[]) {
-    if (!assignments.length) {
-      return null
-    }
-
-    const selectedLink = getInteractionSelectedLink(this.interactionState)
-    if (selectedLink !== null) {
-      const selectedAssignment = assignments.find((assignment) => assignment.linkIndex === selectedLink)
-      if (selectedAssignment) {
-        return selectedAssignment
-      }
-    }
-
-    return assignments[0] ?? null
   }
 
   private getSlotPointerTarget(nodeIndex: number, localX: number, localY: number): SlotPointerTarget | null {
     const view = this.nodeViews.get(nodeIndex)
-    if (!view || !view.slotsActive) {
+    if (!view) {
       return null
     }
-    const nodeHeight = this.getNodeHeight(nodeIndex)
-    const sideAssignments = this.getConnectorAssignments(nodeIndex)
-
-    for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex += 1) {
-      const side = SIDE_ORDER[sideIndex]
-      const assignments = sideAssignments[side]
-      const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
-      const markerSize = getSlotMarkerSize(side, slotCount, nodeHeight)
-      const hitSize = getSlotHitSize(markerSize)
-      const grouped = groupConnectorAssignmentsBySlot(assignments)
-
-      for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
-        const point = getBorderSlotPosition(side, slotIndex, slotCount, nodeHeight)
-        if (
-          Math.abs(localX - point.x) > hitSize / 2 ||
-          Math.abs(localY - point.y) > hitSize / 2
-        ) {
-          continue
-        }
-
-        return {
-          side,
-          slotIndex,
-          assignments: grouped.get(slotIndex) ?? [],
-        }
-      }
-    }
-
-    return null
+    return view.getSlotPointerTarget(
+      localX,
+      localY,
+      this.getConnectorAssignments(nodeIndex),
+      (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+    )
   }
 
   private readonly handleStagePointerDown = (event: FederatedPointerEvent) => {
@@ -1236,7 +1128,9 @@ export class GraphEditor {
           links: this.store.links,
           outgoing: this.getOutgoingLinks(),
           incoming: this.getIncomingLinks(),
-          resolveNodePosition: (x, y) => this.store.resolveNodePosition(x, y),
+          getNodeWidth: (nodeIndex) => this.getNodeWidth(nodeIndex),
+          getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
+          snapCoordinate: (value) => this.store.resolveNodeCoordinate(value),
           resolveNodeGroupMove: (nodeIndexes, originPositions, deltaX, deltaY) =>
             this.resolveNodeGroupMove(nodeIndexes, originPositions, deltaX, deltaY),
         })
@@ -1245,7 +1139,7 @@ export class GraphEditor {
           this.setNodePosition(nodeIndex, resolvedX, resolvedY)
           this.invalidateConnectorAssignments(nodeIndex)
           const nodeView = this.nodeViews.get(nodeIndex)
-          nodeView?.container.position.set(resolvedX, resolvedY)
+          nodeView?.setPosition(resolvedX, resolvedY)
           this.invalidateNodeTransform(nodeIndex)
         }
 
@@ -1341,6 +1235,7 @@ export class GraphEditor {
           this.completeSlotDrag()
         }
         finishSlotDragInteraction(this.interactionActor)
+        this.callbacks.onSelectionChange?.(this.getSelectionState())
         this.dragPreview.clear()
         this.updateCanvasCursor()
       },
@@ -1569,12 +1464,11 @@ export class GraphEditor {
 
   private invalidateNodeTransform(nodeIndex: number) {
     const view = this.nodeViews.get(nodeIndex)
-    if (!view || view.container.destroyed || !this.canApplyView()) {
+    if (!view || view.isDestroyed() || !this.canApplyView()) {
       return
     }
 
-    view.container._onUpdate?.()
-    this.world._onUpdate?.()
+    view.invalidateTransform(this.world)
   }
 
   private readonly processViewAnimation = () => {
@@ -1615,17 +1509,9 @@ export class GraphEditor {
       const scale = TITLE_SCALE_LEVELS[nextDetailMode][1]
       TITLE_STYLE.wordWrapWidth = TITLE_WRAP_WIDTH / scale
       for (const [index, view] of this.nodeViews) {
-        if (
-          view.container.destroyed
-          || view.title.destroyed
-          || view.title.parent === null
-          || !view.title.scale
-          || (view.title.scale as { _observer?: unknown })._observer == null
-        ) {
-          continue
+        if (view.applyTitleScale(scale)) {
+          this.redrawNodeFrame(index)
         }
-        view.title.scale.set(scale)
-        this.redrawNodeFrame(index)
       }
     }
   }
@@ -1821,7 +1707,7 @@ export class GraphEditor {
         for (const [linkIndex, plans] of plansByLink) {
           const view = this.edgeViews.get(linkIndex)
           if (!view) continue
-          view.segments = applyOffsetPlans(view.segments, plans)
+          view.applyOffsetPlans(plans)
           this.redrawEdge(linkIndex)
         }
 
@@ -1855,21 +1741,21 @@ export class GraphEditor {
     for (const [index, target] of this.nodeAlphaTargets) {
       const view = this.nodeViews.get(index)
       if (!view) continue
-      const current = view.container.alpha
+      const current = view.getAlpha()
       if (Math.abs(current - target) < ALPHA_EPSILON) {
-        view.container.alpha = target
+        view.setAlpha(target)
       } else {
-        view.container.alpha = current + (target - current) * ALPHA_LERP_SPEED
+        view.setAlpha(current + (target - current) * ALPHA_LERP_SPEED)
       }
     }
     for (const [index, target] of this.edgeAlphaTargets) {
       const view = this.edgeViews.get(index)
       if (!view) continue
-      const current = view.graphics.alpha
+      const current = view.getAlpha()
       if (Math.abs(current - target) < ALPHA_EPSILON) {
-        view.graphics.alpha = target
+        view.setAlpha(target)
       } else {
-        view.graphics.alpha = current + (target - current) * ALPHA_LERP_SPEED
+        view.setAlpha(current + (target - current) * ALPHA_LERP_SPEED)
       }
     }
   }
@@ -1920,31 +1806,31 @@ export class GraphEditor {
 
     for (const [index, view] of this.nodeViews) {
       const [x, y] = this.getNodePosition(index)
-      const visible = intersectsRect(padded, new Rectangle(x, y, this.getNodeWidth(index), this.getNodeHeight(index)))
-      view.container.visible = visible
+      const visible = view.intersects(padded, x, y)
+      view.setVisible(visible)
     }
 
     for (const [, view] of this.edgeViews) {
-      view.graphics.visible = intersectsRect(padded, view.bounds)
+      view.setVisible(view.intersects(padded))
     }
 
     if (this.hoveredSlot !== null) {
       const hoveredSlotView = this.nodeViews.get(this.hoveredSlot.nodeIndex)
-      if (!hoveredSlotView?.container.visible) {
+      if (!hoveredSlotView?.isVisible()) {
         this.setHoveredSlot(null)
       }
     }
 
     if (this.hoveredNode !== null) {
       const hoveredNodeView = this.nodeViews.get(this.hoveredNode)
-      if (!hoveredNodeView?.container.visible) {
+      if (!hoveredNodeView?.isVisible()) {
         this.setHoveredNode(null)
       }
     }
 
     if (this.hoveredLink !== null) {
       const hoveredEdgeView = this.edgeViews.get(this.hoveredLink)
-      if (!hoveredEdgeView?.graphics.visible) {
+      if (!hoveredEdgeView?.isVisible()) {
         this.setHoveredLink(null)
       }
     }
@@ -1971,19 +1857,7 @@ export class GraphEditor {
     if (!view) {
       return
     }
-
-    const titleY = 10
-    const nextWidth = NODE_WIDTH
-    const measuredHeight = Math.ceil(titleY + view.title.height + 14)
-    const nextHeight = clamp(measuredHeight, NODE_HEIGHT, NODE_MAX_HEIGHT)
-
-    view.title.position.set(12, titleY)
-    view.width = nextWidth
-    view.height = nextHeight
-    view.container.hitArea = new Rectangle(-12, -12, nextWidth + 24, nextHeight + 24)
-
-    view.contentMask.clear()
-    view.contentMask.rect(10, 8, nextWidth - 20, nextHeight - 18).fill({ color: 0xffffff, alpha: 1 })
+    view.updateLayout()
   }
 
   private resolveNodeGroupMove(
@@ -2004,106 +1878,11 @@ export class GraphEditor {
     })
   }
 
-  private drawSlotMarkers(index: number, graphics: Graphics, active: boolean) {
-    if (this.zoom < MIN_ZOOM) {
-      return
-    }
-
-    const sideAssignments = this.getConnectorAssignments(index)
-    const slotFlags = this.getEditorGraphViewState().getSlotFlags(index)
-
-    SIDE_ORDER.forEach((side, sideIndex) => {
-      const assignments = sideAssignments[side]
-      const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
-      const markerSize = getSlotMarkerSize(side, slotCount, this.getNodeHeight(index))
-      const markers: SlotMarkerState[] = []
-
-      if (active) {
-        for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
-          const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
-          const isDragTarget = slotFlags.isDragTarget(side, slotIndex)
-          const isEmptyHovered = !isDragTarget && slotFlags.isEmptyHovered(side, slotIndex)
-
-          markers.push({
-            side,
-            slotIndex,
-            x: point.x,
-            y: point.y,
-            size: markerSize,
-            isDragTarget,
-            isEmptyHovered,
-            isVisibleByNodeState: slotFlags.isVisibleByNodeState,
-            assignments: [],
-            hoveredLink: slotFlags.hoveredLink,
-            hoveredSlot: slotFlags.hoveredSlot,
-            dragTargetColor: this.getDragTargetColor(),
-            inputConnectorColor: this.store.inputConnectorColor,
-            outputConnectorColor: this.store.outputConnectorColor,
-          })
-        }
-      }
-
-      assignments.forEach((assignment) => {
-        const point = getBorderSlotPosition(side, assignment.slotIndex, slotCount, this.getNodeHeight(index))
-        const existingMarker = markers.find((marker) => marker.slotIndex === assignment.slotIndex && marker.side === side)
-        if (existingMarker) {
-          existingMarker.assignments.push({
-            role: assignment.role,
-            linkIndex: assignment.linkIndex,
-            slotIndex: assignment.slotIndex,
-          })
-        } else {
-          markers.push({
-            side,
-            slotIndex: assignment.slotIndex,
-            x: point.x,
-            y: point.y,
-            size: markerSize,
-            isDragTarget: false,
-            isEmptyHovered: false,
-            isVisibleByNodeState: slotFlags.isVisibleByNodeState,
-            assignments: [{
-              role: assignment.role,
-              linkIndex: assignment.linkIndex,
-              slotIndex: assignment.slotIndex,
-            }],
-            hoveredLink: slotFlags.hoveredLink,
-            hoveredSlot: slotFlags.hoveredSlot,
-            dragTargetColor: this.getDragTargetColor(),
-            inputConnectorColor: this.store.inputConnectorColor,
-            outputConnectorColor: this.store.outputConnectorColor,
-          })
-        }
-      })
-
-      renderSlotMarkers(graphics, markers)
-    })
-  }
-
   private getDragTargetColor(): number {
     return getDragTargetColor(
       this.slotDragState?.relIndex ?? -1,
       (index) => this.store.getRelationColor(index),
     )
-  }
-
-  private getSlotAnchor(
-    nodeIndex: number,
-    otherNodeIndex: number,
-    linkIndex: number,
-    role: LinkRole,
-  ): EdgeEndpoint {
-    return getSlotAnchor({
-      nodes: this.getGraphNodes(),
-      nodeIndex,
-      otherNodeIndex,
-      linkIndex,
-      role,
-      nodeWidth: NODE_WIDTH,
-      getNodeHeight: (index) => this.getNodeHeight(index),
-      getConnectorAssignments: (index) => this.getConnectorAssignments(index),
-      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
-    })
   }
 
   private selectSlotConnection(
@@ -2112,15 +1891,11 @@ export class GraphEditor {
     slotIndex: number,
     assignments: ConnectorAssignment[],
   ) {
-    if (!assignments.length) {
-      return
+    const node = this.nodeViews.get(nodeIndex)
+    const linkIndex = node?.selectSlotConnection(side, slotIndex, assignments) ?? null
+    if (linkIndex !== null) {
+      this.applyLinkSelection(linkIndex)
     }
-
-    const cycleKey = `${nodeIndex}:${side}:${slotIndex}`
-    const nextIndex = (this.slotSelectionCycle.get(cycleKey) ?? 0) % assignments.length
-    const assignment = assignments[nextIndex]
-    this.slotSelectionCycle.set(cycleKey, (nextIndex + 1) % assignments.length)
-    this.applyLinkSelection(assignment.linkIndex)
   }
 
   private drawDragPreview() {
@@ -2156,26 +1931,46 @@ export class GraphEditor {
       return null
     }
 
+    const sourceNodeView = this.nodeViews.get(link[0])
+    const targetNodeView = this.nodeViews.get(link[2])
+    if (!sourceNodeView || !targetNodeView) {
+      return null
+    }
+
+    const [fromX, fromY] = this.getNodePosition(link[0])
+    const [toX, toY] = this.getNodePosition(link[2])
+    const fixedSource = dragState.role === 'target'
+      ? sourceNodeView.resolveLinkEndpoint({
+        nodes: this.getGraphNodes(),
+        otherNodeIndex: dragState.sourceNodeIndex,
+        linkIndex,
+        role: 'source',
+        nodeX: fromX,
+        nodeY: fromY,
+        sideAssignments: this.getConnectorAssignments(link[0]),
+        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+        getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
+      })
+      : null
+    const fixedTarget = dragState.role === 'source'
+      ? targetNodeView.resolveLinkEndpoint({
+        nodes: this.getGraphNodes(),
+        otherNodeIndex: dragState.sourceNodeIndex,
+        linkIndex,
+        role: 'target',
+        nodeX: toX,
+        nodeY: toY,
+        sideAssignments: this.getConnectorAssignments(link[2]),
+        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+        getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
+      })
+      : null
+
     return getDraggedExistingLinkEndpoints({
       dragState,
       linkIndex,
-      fixedSource: dragState.role === 'target'
-        ? this.getSlotAnchor(link[0], dragState.sourceNodeIndex, linkIndex, 'source')
-        : null,
-      fixedTarget: dragState.role === 'source'
-        ? this.getSlotAnchor(link[2], dragState.sourceNodeIndex, linkIndex, 'target')
-        : null,
-    })
-  }
-
-  private getFixedSlotEndpointAssignment(
-    dragState: SlotDragState,
-    link: [number, number, number] | null,
-  ): SlotEndpointAssignment | null {
-    return getFixedSlotEndpointAssignment({
-      dragState,
-      link,
-      getConnectorAssignments: (index) => this.getConnectorAssignments(index),
+      fixedSource,
+      fixedTarget,
     })
   }
 
@@ -2186,7 +1981,16 @@ export class GraphEditor {
     const draggedLink = this.slotDragState.linkIndex !== null
       ? this.store.links[this.slotDragState.linkIndex] ?? null
       : null
-    const fixedEndpoint = this.getFixedSlotEndpointAssignment(this.slotDragState, draggedLink)
+    const keptNodeIndex = draggedLink
+      ? (this.slotDragState.role === 'source' ? draggedLink[2] : draggedLink[0])
+      : null
+    const fixedEndpoint = keptNodeIndex !== null
+      ? this.nodeViews.get(keptNodeIndex)?.resolveFixedEndpointAssignment(
+        this.slotDragState,
+        draggedLink,
+        this.getConnectorAssignments(keptNodeIndex),
+      ) ?? null
+      : null
     const resolution = resolveSlotDragResolution({
       dragState: this.slotDragState,
       link: draggedLink,
@@ -2229,67 +2033,28 @@ export class GraphEditor {
     }
     this.rebuildEdges()
     this.refreshHighlights()
-    if (resultingLinkIndex !== null) {
-      this.callbacks.onSelectionChange?.(this.getSelectionState())
-    }
     this.callbacks.onGraphChange?.()
   }
 
   private findSlotAt(worldX: number, worldY: number, excludeNodeIndex: number): SlotDragTarget | null {
     const dragLinkIndex = this.slotDragState?.linkIndex ?? null
 
-    for (const [index] of this.nodeViews) {
+    for (const [index, nodeView] of this.nodeViews) {
       if (dragLinkIndex === null && index === excludeNodeIndex) continue
       const node = this.store.nodes[index]
       if (!node) continue
       const [nx, ny] = this.getNodePosition(index)
-      const nh = this.getNodeHeight(index)
-
-      const sideAssignments = this.getConnectorAssignments(index)
-
-      if (
-        worldX < nx - 24 ||
-        worldX > nx + NODE_WIDTH + 24 ||
-        worldY < ny - 24 ||
-        worldY > ny + nh + 24
-      ) {
-        continue
-      }
-
-      for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex += 1) {
-        const side = SIDE_ORDER[sideIndex]
-        const assignments = sideAssignments[side]
-        const slotCount = this.getRenderedSlotCount(sideIndex, assignments)
-        const markerSize = getSlotMarkerSize(side, slotCount, nh)
-        const hitSize = getSlotHitSize(markerSize)
-        const grouped = groupConnectorAssignmentsBySlot(assignments)
-
-        for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
-          const slotAssignments = grouped.get(slotIndex) ?? []
-          const occupied = slotAssignments.some((assignment) => assignment.linkIndex !== dragLinkIndex)
-          if (occupied) {
-            continue
-          }
-
-          const point = getBorderSlotPosition(side, slotIndex, slotCount, nh)
-          const slotX = nx + point.x
-          const slotY = ny + point.y
-
-          if (
-            Math.abs(worldX - slotX) > hitSize / 2 ||
-            Math.abs(worldY - slotY) > hitSize / 2
-          ) {
-            continue
-          }
-
-          return {
-            nodeIndex: index,
-            side,
-            slotIndex,
-            x: slotX,
-            y: slotY,
-          }
-        }
+      const target = nodeView.findSlotDragTarget({
+        nodeX: nx,
+        nodeY: ny,
+        worldX,
+        worldY,
+        dragLinkIndex,
+        sideAssignments: this.getConnectorAssignments(index),
+        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      })
+      if (target) {
+        return target
       }
     }
 
@@ -2299,7 +2064,7 @@ export class GraphEditor {
   private getNodeIndexAtExpandedBoundsPoint(worldX: number, worldY: number, excludeNodeIndex: number) {
     const dragLinkIndex = this.slotDragState?.linkIndex ?? null
 
-    for (const [index] of this.nodeViews) {
+    for (const [index, nodeView] of this.nodeViews) {
       if (dragLinkIndex === null && index === excludeNodeIndex) {
         continue
       }
@@ -2310,17 +2075,9 @@ export class GraphEditor {
       }
 
       const [nx, ny] = this.getNodePosition(index)
-      const nh = this.getNodeHeight(index)
-      if (
-        worldX < nx - 24 ||
-        worldX > nx + NODE_WIDTH + 24 ||
-        worldY < ny - 24 ||
-        worldY > ny + nh + 24
-      ) {
-        continue
+      if (nodeView.containsExpandedBounds(worldX, worldY, nx, ny)) {
+        return index
       }
-
-      return index
     }
 
     return null
@@ -2478,7 +2235,11 @@ export class GraphEditor {
   }
 
   getSelectedNodeSet() {
-    const selection = getResolvedSelectedNodeSet(this.interactionState)
+    return this.getSelectedNodeSetForState(this.interactionState)
+  }
+
+  private getSelectedNodeSetForState(state: EditorInteractionState) {
+    const selection = getResolvedSelectedNodeSet(state)
     if (!this.sliceState) {
       return selection
     }
@@ -2487,37 +2248,74 @@ export class GraphEditor {
   }
 
   private handleInteractionStateChange(previous: EditorInteractionState, next: EditorInteractionState) {
-    const effects = getInteractionTransitionEffects(previous, next, this.store.links)
-    if (effects.cursorChanged) {
+    const previousUi = resolveInteractionUiState(previous)
+    const nextUi = resolveInteractionUiState(next)
+    if (previousUi.cursor !== nextUi.cursor) {
       this.updateCanvasCursor()
     }
 
-    if (effects.shouldRefreshHighlights) {
+    const previousHighlights = this.getHighlightTargetsForState(previous)
+    const nextHighlights = this.getHighlightTargetsForState(next)
+    if (!areHighlightTargetsEqual(previousHighlights, nextHighlights)) {
       this.refreshHighlights()
+      return
     }
 
-    for (const nodeIndex of effects.redrawNodeIndexes) {
-      const view = this.nodeViews.get(nodeIndex)
-      if (view) {
-        view.container.cursor = effects.hoveredSlotCursorNode === nodeIndex ? 'crosshair' : 'grab'
+    const previousViewState = this.getEditorGraphViewState(previous)
+    const nextViewState = this.getEditorGraphViewState(next)
+
+    for (const [nodeIndex, view] of this.nodeViews) {
+      const previousRenderState = previousViewState.getNodeRenderState(nodeIndex)
+      const nextRenderState = nextViewState.getNodeRenderState(nodeIndex)
+      const previousSlotsVisible = previousRenderState.slotsActive && previousUi.slotVisualsVisible
+      const nextSlotsVisible = nextRenderState.slotsActive && nextUi.slotVisualsVisible
+      const previousHitAreas = previousRenderState.slotsActive && previousUi.slotHitAreasActive
+      const nextHitAreas = nextRenderState.slotsActive && nextUi.slotHitAreasActive
+      const previousCursor = previousRenderState.hoveredSlot ? 'crosshair' : 'grab'
+      const nextCursor = nextRenderState.hoveredSlot ? 'crosshair' : 'grab'
+
+      if (
+        !areNodeRenderStatesEqual(previousRenderState, nextRenderState) ||
+        previousSlotsVisible !== nextSlotsVisible ||
+        previousHitAreas !== nextHitAreas ||
+        previousCursor !== nextCursor
+      ) {
+        view.setCursor(nextCursor)
+        this.redrawNodeFrame(nodeIndex)
       }
-      this.redrawNodeFrame(nodeIndex)
     }
   }
 
-  private getEditorGraphViewState() {
+  private getEditorGraphViewState(state: EditorInteractionState = this.interactionState) {
     return buildEditorGraphViewState({
-      selectedNodes: this.getSelectedNodeSet(),
-      selectedLink: getInteractionSelectedLink(this.interactionState),
-      hoveredNode: this.hoveredNode,
-      hoveredLink: this.hoveredLink,
-      hoveredSlot: this.hoveredSlot,
-      slotDrag: this.slotDragState,
+      selectedNodes: this.getSelectedNodeSetForState(state),
+      selectedLink: getInteractionSelectedLink(state),
+      hoveredNode: getInteractionHoveredNode(state),
+      hoveredLink: getInteractionHoveredLink(state),
+      hoveredSlot: getInteractionHoveredSlot(state),
+      slotDrag: getSlotDragState(state),
       getNodeIndexAtPoint: (worldX, worldY, excludeNodeIndex) =>
         this.getNodeIndexAtExpandedBoundsPoint(worldX, worldY, excludeNodeIndex),
       links: this.store.links,
       getConnectedNodesForSelection: (selectedNodes) => this.getConnectedNodesForSelection(selectedNodes),
       getConnectedLinksForSelection: (selectedNodes) => this.getConnectedLinksForSelection(selectedNodes),
+    })
+  }
+
+  private getHighlightTargetsForState(state: EditorInteractionState) {
+    const selectedNodes = this.getSelectedNodeSetForState(state)
+    return computeHighlightTargets({
+      selectedNodes,
+      selectedLink: getInteractionSelectedLink(state),
+      hoveredLink: getInteractionHoveredLink(state),
+      hoveredNode: getInteractionHoveredNode(state),
+      links: this.store.links,
+      nodeIndexes: this.nodeViews.keys(),
+      edgeIndexes: this.edgeViews.keys(),
+      dimNodeAlpha: DIM_NODE_ALPHA,
+      dimEdgeAlpha: DIM_EDGE_ALPHA,
+      getConnectedNodesForSelection: (nodes) => this.getConnectedNodesForSelection(nodes),
+      getConnectedLinksForSelection: (nodes) => this.getConnectedLinksForSelection(nodes),
     })
   }
 

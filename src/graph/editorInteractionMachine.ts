@@ -6,8 +6,7 @@ import {
 } from './interactionState'
 import type { SlotDragState } from './slotDrag'
 import type { HoveredSlotLike } from './editorViewState'
-import type { GraphLinkTuple } from './model'
-import { getAffectedNodeIndexesForHoveredLinkChange, isSameHoveredSlot } from './highlightState'
+import { isSameHoveredSlot } from './highlightState'
 
 export type EditorInteractionKind = 'idle' | 'node-drag' | 'pan' | 'marquee' | 'slot-drag'
 export type EditorHoverTarget = 'node' | 'link' | 'slot'
@@ -35,13 +34,6 @@ export interface EditorInteractionUiState {
   hoverTargets: Record<EditorHoverTarget, boolean>
 }
 
-export interface InteractionTransitionEffects {
-  cursorChanged: boolean
-  shouldRefreshHighlights: boolean
-  redrawNodeIndexes: Set<number>
-  hoveredSlotCursorNode: number | null
-}
-
 type EditorInteractionTag =
   | 'kind.idle'
   | 'kind.node-drag'
@@ -65,6 +57,11 @@ interface EditorInteractionContext {
   pan: PanState | null
   marquee: MarqueeState | null
   slotDrag: SlotDragState | null
+  slotDragRestoreSelection: {
+    selectedNodes: Set<number>
+    selectedNode: number | null
+    selectedLink: number | null
+  } | null
   spacePressed: boolean
   selectedNodes: Set<number>
   selectedNode: number | null
@@ -219,26 +216,13 @@ const INTERACTION_UI_BY_STATE_KEY: Record<EditorMachineStateKey, Omit<EditorInte
   },
 }
 
-function areNumberSetsEqual(left: Set<number>, right: Set<number>) {
-  if (left.size !== right.size) {
-    return false
-  }
-
-  for (const value of left) {
-    if (!right.has(value)) {
-      return false
-    }
-  }
-
-  return true
-}
-
 function createInitialContext(): EditorInteractionContext {
   return {
     nodeDrag: null,
     pan: null,
     marquee: null,
     slotDrag: null,
+    slotDragRestoreSelection: null,
     spacePressed: false,
     selectedNodes: new Set<number>(),
     selectedNode: null,
@@ -314,14 +298,29 @@ const editorInteractionMachine = setup({
       return { marquee: event.marquee }
     }),
     clearMarquee: assign(() => ({ marquee: null })),
-    setSlotDrag: assign(({ event }) => {
+    setSlotDrag: assign(({ event, context }) => {
       if (event.type !== 'start.slotDrag' && event.type !== 'update.slotDrag') {
         return {}
       }
 
-      return { slotDrag: event.slotDrag }
+      return event.type === 'start.slotDrag'
+        ? {
+            slotDrag: event.slotDrag,
+            slotDragRestoreSelection: {
+              selectedNodes: new Set(context.selectedNodes),
+              selectedNode: context.selectedNode,
+              selectedLink: context.selectedLink,
+            },
+          }
+        : { slotDrag: event.slotDrag }
     }),
     clearSlotDrag: assign(() => ({ slotDrag: null })),
+    restoreSlotDragSelection: assign(({ context }) => ({
+      selectedNodes: new Set(context.slotDragRestoreSelection?.selectedNodes ?? []),
+      selectedNode: context.slotDragRestoreSelection?.selectedNode ?? null,
+      selectedLink: context.slotDragRestoreSelection?.selectedLink ?? null,
+      slotDragRestoreSelection: null,
+    })),
     pressSpace: assign(() => ({ spacePressed: true })),
     releaseSpace: assign(() => ({ spacePressed: false })),
     setNodeSelection: assign(({ event }) => {
@@ -532,6 +531,7 @@ const editorInteractionMachine = setup({
       on: {
         'finish.slotDrag': {
           target: 'idle',
+          actions: 'restoreSlotDragSelection',
         },
       },
       states: {
@@ -917,60 +917,4 @@ export function clearHoveredSlotForNode(
   }
 
   return updateHoveredSlot(actor, state, null)
-}
-
-export function getInteractionTransitionEffects(
-  previous: EditorInteractionState,
-  next: EditorInteractionState,
-  links: GraphLinkTuple[],
-): InteractionTransitionEffects {
-  const previousUi = resolveInteractionUiState(previous)
-  const nextUi = resolveInteractionUiState(next)
-  const selectionChanged = !areNumberSetsEqual(
-    getSelectedNodeSet(previous),
-    getSelectedNodeSet(next),
-  ) || getSelectedLink(previous) !== getSelectedLink(next)
-  const hoveredNodeChanged = getHoveredNode(previous) !== getHoveredNode(next)
-  const hoveredLinkChanged = getHoveredLink(previous) !== getHoveredLink(next)
-  const hoveredSlotChanged = !isSameHoveredSlot(
-    getHoveredSlot(previous),
-    getHoveredSlot(next),
-  )
-  const slotCapabilityChanged =
-    previousUi.slotVisualsVisible !== nextUi.slotVisualsVisible ||
-    previousUi.slotHitAreasActive !== nextUi.slotHitAreasActive
-
-  const redrawNodeIndexes = new Set<number>()
-  const previousHoveredSlotNode = getHoveredSlot(previous)?.nodeIndex ?? null
-  const nextHoveredSlotNode = getHoveredSlot(next)?.nodeIndex ?? null
-  const previousHoveredNode = getHoveredNode(previous)
-  const nextHoveredNode = getHoveredNode(next)
-
-  if (previousHoveredSlotNode !== null) redrawNodeIndexes.add(previousHoveredSlotNode)
-  if (nextHoveredSlotNode !== null) redrawNodeIndexes.add(nextHoveredSlotNode)
-  if (previousHoveredNode !== null) redrawNodeIndexes.add(previousHoveredNode)
-  if (nextHoveredNode !== null) redrawNodeIndexes.add(nextHoveredNode)
-
-  for (const nodeIndex of getSelectedNodeSet(previous)) redrawNodeIndexes.add(nodeIndex)
-  for (const nodeIndex of getSelectedNodeSet(next)) redrawNodeIndexes.add(nodeIndex)
-
-  if (hoveredLinkChanged) {
-    for (const nodeIndex of getAffectedNodeIndexesForHoveredLinkChange(
-      getHoveredLink(previous),
-      getHoveredLink(next),
-      links,
-    )) {
-      redrawNodeIndexes.add(nodeIndex)
-    }
-  }
-
-  return {
-    cursorChanged: previousUi.cursor !== nextUi.cursor,
-    shouldRefreshHighlights: selectionChanged || hoveredLinkChanged || hoveredNodeChanged,
-    redrawNodeIndexes:
-      slotCapabilityChanged || hoveredSlotChanged || hoveredNodeChanged || selectionChanged
-        ? redrawNodeIndexes
-        : new Set<number>(),
-    hoveredSlotCursorNode: nextHoveredSlotNode,
-  }
 }

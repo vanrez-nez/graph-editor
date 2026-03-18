@@ -35,6 +35,18 @@ export interface EditorGraphViewState {
     isDragTarget: (side: SlotSide, slotIndex: number) => boolean
     isEmptyHovered: (side: SlotSide, slotIndex: number) => boolean
   }
+  getNodeRenderState: (index: number) => {
+    frame: {
+      isSelected: boolean
+      isConnected: boolean
+      isHovered: boolean
+      isHoverLinked: boolean
+    }
+    slotsActive: boolean
+    hoveredLink: number | null
+    hoveredSlot: { side: SlotSide, slotIndex: number } | null
+    dragTarget: { side: SlotSide, slotIndex: number } | null
+  }
 }
 
 export function buildEditorGraphViewState(params: {
@@ -135,5 +147,44 @@ export function buildEditorGraphViewState(params: {
         hoveredSlot.side === side &&
         hoveredSlot.slotIndex === slotIndex,
     }),
+    getNodeRenderState: (index) => {
+      const dragTarget = slotDrag?.target?.nodeIndex === index
+        ? { side: slotDrag.target.side, slotIndex: slotDrag.target.slotIndex }
+        : null
+      const hoveredSlotForNode = hoveredSlot?.nodeIndex === index
+        ? { side: hoveredSlot.side, slotIndex: hoveredSlot.slotIndex }
+        : null
+
+      return {
+        frame: {
+          isSelected: selectedNodes.has(index),
+          isConnected: connectedNodes.has(index),
+          isHovered: hoveredNode === index,
+          isHoverLinked: hoveredLinkNodes.has(index),
+        },
+        slotsActive: isNodeSlotActive(index),
+        hoveredLink,
+        hoveredSlot: hoveredSlotForNode,
+        dragTarget,
+      }
+    },
   } satisfies EditorGraphViewState
+}
+
+export function areNodeRenderStatesEqual(
+  left: ReturnType<EditorGraphViewState['getNodeRenderState']>,
+  right: ReturnType<EditorGraphViewState['getNodeRenderState']>,
+) {
+  return (
+    left.frame.isSelected === right.frame.isSelected &&
+    left.frame.isConnected === right.frame.isConnected &&
+    left.frame.isHovered === right.frame.isHovered &&
+    left.frame.isHoverLinked === right.frame.isHoverLinked &&
+    left.slotsActive === right.slotsActive &&
+    left.hoveredLink === right.hoveredLink &&
+    left.hoveredSlot?.side === right.hoveredSlot?.side &&
+    left.hoveredSlot?.slotIndex === right.hoveredSlot?.slotIndex &&
+    left.dragTarget?.side === right.dragTarget?.side &&
+    left.dragTarget?.slotIndex === right.dragTarget?.slotIndex
+  )
 }
