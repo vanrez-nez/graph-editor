@@ -94,25 +94,33 @@ function handleSave() {
   setNameInput(name)
 }
 
-function proceedOpen(id: string) {
-  const { data, warnings } = docs.loadDocument(id)
-  if (warnings.length > 0) {
-    window.alert(warnings.join('\n'))
+async function proceedOpen(id: string) {
+  ui.showBlockingOverlay('Opening Document', 'Loading the saved graph and rebuilding the scene.')
+  try {
+    const { data, warnings } = await docs.loadDocument(id)
+    if (warnings.length > 0) {
+      window.alert(warnings.join('\n'))
+    }
+    if (editor.value) graph.loadData(data, editor.value)
+    close()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to open document.'
+    window.alert(message)
+  } finally {
+    ui.hideBlockingOverlay()
   }
-  if (editor.value) graph.loadData(data, editor.value)
-  close()
 }
 
 function handleOpen(id: string) {
   if (graph.dirty) {
     ui.requestConfirmation({
       message: 'You have unsaved changes that will be lost.',
-      onSave: () => { quickSave(); proceedOpen(id) },
-      onDiscard: () => { proceedOpen(id) },
+      onSave: () => { quickSave(); void proceedOpen(id) },
+      onDiscard: () => { void proceedOpen(id) },
     })
     return
   }
-  proceedOpen(id)
+  void proceedOpen(id)
 }
 
 function handleOverwrite(id: string, newName?: string) {

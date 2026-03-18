@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
+import { loadGraphDataInWorker } from '../graph/graphLoadClient'
 import { GraphStore, NODE_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import type { LinkEndpointTuple } from '../graph/linkSlots'
 import { createEmptyGraph, createSampleGraph } from '../graph/sample'
@@ -442,7 +443,10 @@ export const useGraphStore = defineStore('graph', () => {
 
   async function loadFromFile(file: File, editor: GraphEditor) {
     const text = await file.text()
-    const data = normalizeGraphData(JSON.parse(text))
+    const { data, warnings } = await loadGraphDataInWorker(text)
+    if (warnings.length > 0) {
+      window.alert(warnings.join('\n'))
+    }
     loadData(data, editor)
   }
 

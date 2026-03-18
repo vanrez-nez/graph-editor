@@ -13,6 +13,11 @@ export interface StatusSection {
   priority?: number
 }
 
+interface BlockingOverlayState {
+  title: string
+  message: string
+}
+
 export const useUIStore = defineStore('ui', () => {
   const sidebarOpen = ref(false)
   const panelCollapsed = ref(false)
@@ -31,6 +36,7 @@ export const useUIStore = defineStore('ui', () => {
     onSave: () => void
     onDiscard: () => void
   } | null>(null)
+  const blockingOverlay = ref<BlockingOverlayState | null>(null)
 
   function requestConfirmation(opts: { message: string; onSave: () => void; onDiscard: () => void }) {
     pendingAction.value = opts
@@ -57,6 +63,12 @@ export const useUIStore = defineStore('ui', () => {
   function closeRelationTypesModal() { relationTypesModalOpen.value = false }
   function openShortcutsModal() { shortcutsModalOpen.value = true }
   function closeShortcutsModal() { shortcutsModalOpen.value = false }
+  function showBlockingOverlay(title: string, message: string) {
+    blockingOverlay.value = { title, message }
+  }
+  function hideBlockingOverlay() {
+    blockingOverlay.value = null
+  }
 
   function setStatusSection(key: string, section: Omit<StatusSection, 'id'>) {
     const entry = { ...section, id: key }
@@ -99,6 +111,9 @@ export const useUIStore = defineStore('ui', () => {
     shortcutsModalOpen,
     openShortcutsModal,
     closeShortcutsModal,
+    blockingOverlay,
+    showBlockingOverlay,
+    hideBlockingOverlay,
     setStatusSection,
     clearStatusSection,
     hintText,

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { normalizeGraphData, type GraphData, type ReadableGraphData } from '../graph/model'
+import { loadGraphDataInWorker } from '../graph/graphLoadClient'
+import type { ReadableGraphData } from '../graph/model'
 
 const INDEX_KEY = 'idle-game:docs'
 const DOC_PREFIX = 'idle-game:doc:'
@@ -64,12 +65,10 @@ export const useDocumentStore = defineStore('documents', () => {
     persistIndex()
   }
 
-  function loadDocument(id: string): { data: GraphData, warnings: string[] } {
+  async function loadDocument(id: string) {
     const raw = localStorage.getItem(DOC_PREFIX + id)
     if (!raw) throw new Error('Document not found.')
-    const warnings: string[] = []
-    const data = normalizeGraphData(JSON.parse(raw), { warnings })
-    return { data, warnings }
+    return loadGraphDataInWorker(raw)
   }
 
   function deleteDocument(id: string) {
