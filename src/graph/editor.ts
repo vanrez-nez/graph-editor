@@ -71,6 +71,7 @@ import {
   worldToScreen,
   zoomViewAtPoint,
 } from './viewport'
+import { getVisibleGridStep } from './grid'
 import {
   computeEdgeRenderStyle,
   computeNodeFrameStyle,
@@ -94,13 +95,39 @@ import {
   createMarqueeState,
   createNodeDragState,
   createPanState,
-  getCanvasCursor,
   hasPointerMovedEnough,
   resolveNodeSelectionForDrag,
   type MarqueeState,
   type NodeDragState,
   type PanState,
 } from './interactionState'
+import {
+  beginNodePointerInteraction,
+  beginStagePointerInteraction,
+  canHoverInteractionTarget,
+  createEditorInteractionActor,
+  finishMarqueeInteraction,
+  finishNodeDragInteraction,
+  finishPanInteraction,
+  finishSlotDragInteraction,
+  getCursorForInteractionState,
+  getInteractionKind,
+  getMarqueeState,
+  getNodeSlotInteractivity,
+  getNodeDragState,
+  getPanState,
+  getSlotDragState,
+  isShortcutAllowedForInteraction,
+  resetInteraction,
+  shouldClearSelectionOnPanPointerUp,
+  shouldClearSelectionOnStagePointerDown,
+  updateMarqueeInteraction,
+  updateNodeDragInteraction,
+  updatePanInteraction,
+  updateSlotDragInteraction,
+  type EditorInteractionActor,
+  type EditorInteractionState,
+} from './editorInteractionMachine'
 import { buildNodeDragPlan } from './nodeDragFlow'
 import {
   getChangedSlotTargetNodeIndexes,
@@ -120,7 +147,7 @@ const WORLD_PADDING = 160
 const EDGE_THICKNESS = 4
 const EDGE_MIN_SCREEN_PX = 2
 const EDGE_MAX_SCREEN_PX = 6
-const BACKGROUND_GRID = 40
+const BACKGROUND_MIN_SCREEN_STEP = 18
 const MIN_ZOOM = 0.2
 const MAX_ZOOM = 2.5
 const DRAG_THRESHOLD = 5
@@ -202,10 +229,9 @@ export class GraphEditor {
   private hoveredNode: number | null = null
   private hoveredLink: number | null = null
   private hoveredSlot: HoveredSlotState | null = null
-  private dragState: NodeDragState | null = null
-  private panState: PanState | null = null
-  private marqueeState: MarqueeState | null = null
-  private slotDragState: SlotDragState | null = null
+  private readonly interactionActor: EditorInteractionActor = createEditorInteractionActor()
+  private interactionState: EditorInteractionState = this.interactionActor.getSnapshot()
+  private readonly interactionSubscription: { unsubscribe(): void }
   private readonly dragPreview = new Graphics()
   private viewAnimation: ViewAnimation | null = null
   private pendingViewSyncFrame: number | null = null
@@ -224,6 +250,9 @@ export class GraphEditor {
     this.app = app
     this.store = store
     this.callbacks = callbacks
+    this.interactionSubscription = this.interactionActor.subscribe((snapshot) => {
+      this.interactionState = snapshot
+    })
 
     this.app.stage.eventMode = 'static'
     this.app.stage.hitArea = this.app.screen
@@ -250,6 +279,22 @@ export class GraphEditor {
     window.addEventListener('resize', this.handleResize)
     this.app.canvas.addEventListener('wheel', this.handleWheel, { passive: false })
     this.app.canvas.addEventListener('contextmenu', this.handleCanvasContextMenu)
+  }
+
+  private get dragState() {
+    return getNodeDragState(this.interactionState)
+  }
+
+  private get panState() {
+    return getPanState(this.interactionState)
+  }
+
+  private get marqueeState() {
+    return getMarqueeState(this.interactionState)
+  }
+
+  private get slotDragState() {
+    return getSlotDragState(this.interactionState)
   }
 
   setStore(store: GraphStore) {
@@ -472,7 +517,8 @@ export class GraphEditor {
         continue
       }
 
-      this.sliceState.nodesByIndex.get(nodeIndex)?.setPosition(x, y)
+      const [resolvedX, resolvedY] = this.store.resolveNodePosition(x, y)
+      this.sliceState.nodesByIndex.get(nodeIndex)?.setPosition(resolvedX, resolvedY)
     }
 
     this.clearScene()
@@ -591,7 +637,9 @@ export class GraphEditor {
   destroy() {
     this.cancelPendingViewSync()
     this.dragPreview.clear()
-    this.slotDragState = null
+    resetInteraction(this.interactionActor)
+    this.interactionSubscription.unsubscribe()
+    this.interactionActor.stop()
     this.app.ticker.remove(this.processEdgeWork)
     this.app.ticker.remove(this.processOverlapWork)
     this.app.ticker.remove(this.processViewAnimation)
@@ -621,7 +669,7 @@ export class GraphEditor {
     this.overlapDirty = false
     this.marqueeOverlay.clear()
     this.dragPreview.clear()
-    this.slotDragState = null
+    resetInteraction(this.interactionActor)
     this.nodeLayer.removeChildren()
     this.edgeLayer.removeChildren()
   }
@@ -650,11 +698,25 @@ export class GraphEditor {
         onPointerDown: (event, localX, localY) => {
           event.stopPropagation()
           const slotTarget = this.getSlotPointerTarget(index, localX, localY)
-          if (slotTarget) {
-            this.startSlotDrag(index, slotTarget.side, slotTarget.slotIndex, slotTarget.assignments, event)
-            return
+          const selection = resolveNodeSelectionForDrag({
+            selectedNodes: this.selectedNodes,
+            index,
+            shiftKey: event.shiftKey,
+          })
+          const drag = this.createNodeDragState(index, event, [...selection.selectedNodes])
+          const slotDrag = slotTarget
+            ? this.createSlotDragState(index, slotTarget.side, slotTarget.slotIndex, slotTarget.assignments, event)
+            : null
+          const action = beginNodePointerInteraction(this.interactionActor, { drag, slotDrag })
+          if (action === 'node-drag') {
+            this.stopViewAnimation()
+            this.applyNodeSelection(selection.selectedNodes, selection.selectedNodeIndex)
+          } else if (action === 'slot-drag' && slotDrag) {
+            if (slotDrag.linkIndex !== null) {
+              this.applyLinkSelection(slotDrag.linkIndex)
+            }
           }
-          this.startNodeDrag(index, event)
+          this.updateCanvasCursor()
         },
         onPointerEnter: () => {
           this.setHoveredNode(index)
@@ -740,11 +802,14 @@ export class GraphEditor {
     })
 
     renderNodeFrameBackground(view.frame, nodeHeight, frameStyle, this.getNodeWidth(index))
-    const slotsActive = frameStyle.slotsActive
-    this.drawSlotMarkers(index, view.frame, slotsActive)
-    if (view.slotsActive !== slotsActive) {
-      view.slotsActive = slotsActive
-      this.redrawSlotHitAreas(index, slotsActive)
+    const { slotsVisible, slotHitAreasActive } = getNodeSlotInteractivity(
+      this.interactionState,
+      frameStyle.slotsActive,
+    )
+    this.drawSlotMarkers(index, view.frame, slotsVisible)
+    if (view.slotsActive !== slotHitAreasActive) {
+      view.slotsActive = slotHitAreasActive
+      this.redrawSlotHitAreas(index, slotHitAreasActive)
     }
 
     view.title.visible = true
@@ -781,7 +846,16 @@ export class GraphEditor {
           hitSize,
           slotAssignments,
           onPointerDown: (event) => {
-            this.startSlotDrag(index, side, slotIndex, slotAssignments, event)
+            const slotDrag = this.createSlotDragState(index, side, slotIndex, slotAssignments, event)
+            if (beginNodePointerInteraction(this.interactionActor, {
+              drag: this.createNodeDragState(index, event),
+              slotDrag,
+            }) === 'slot-drag') {
+              if (slotDrag.linkIndex !== null) {
+                this.applyLinkSelection(slotDrag.linkIndex)
+              }
+              this.updateCanvasCursor()
+            }
           },
           onPointerOver: () => {
             this.setHoveredSlot({ nodeIndex: index, side, slotIndex })
@@ -870,19 +944,11 @@ export class GraphEditor {
     window.addEventListener('pointerup', this.handleWindowPointerUp)
   }
 
-  private startNodeDrag(index: number, event: FederatedPointerEvent) {
-    this.stopViewAnimation()
-    const selection = resolveNodeSelectionForDrag({
-      selectedNodes: this.selectedNodes,
-      index,
-      shiftKey: event.shiftKey,
-    })
-    this.applyNodeSelection(selection.selectedNodes, selection.selectedNodeIndex)
-
+  private createNodeDragState(index: number, event: FederatedPointerEvent, nodeIndexes = [...this.selectedNodes]) {
     const worldPoint = this.screenToWorld(event.global.x, event.global.y)
-    this.dragState = createNodeDragState({
+    return createNodeDragState({
       nodeIndex: index,
-      nodeIndexes: [...this.selectedNodes],
+      nodeIndexes,
       pointerId: event.pointerId,
       startScreenX: event.global.x,
       startScreenY: event.global.y,
@@ -890,10 +956,9 @@ export class GraphEditor {
       worldY: worldPoint.y,
       nodes: this.getGraphNodes(),
     })
-    this.updateCanvasCursor()
   }
 
-  private startSlotDrag(
+  private createSlotDragState(
     nodeIndex: number,
     side: SlotSide,
     slotIndex: number,
@@ -918,11 +983,7 @@ export class GraphEditor {
       ? this.store.links[linkIndex][1]
       : (this.store.relationTypes[0] ? 0 : -1)
 
-    if (linkIndex !== null) {
-      this.applyLinkSelection(linkIndex)
-    }
-
-    this.slotDragState = createSlotDragState({
+    return createSlotDragState({
       pointerId: event.pointerId,
       sourceNodeIndex: nodeIndex,
       sourceSide: side,
@@ -1007,29 +1068,32 @@ export class GraphEditor {
     }
 
     this.stopViewAnimation()
-    if (this.spacePressed) {
-      this.panState = createPanState(
+    const action = beginStagePointerInteraction(this.interactionActor, {
+      spacePressed: this.spacePressed,
+      pan: createPanState(
         event.pointerId,
         event.global.x,
         event.global.y,
         this.viewX,
         this.viewY,
-      )
-      this.updateCanvasCursor()
+      ),
+      marquee: createMarqueeState(
+        event.pointerId,
+        event.global.x,
+        event.global.y,
+        event.shiftKey ? new Set(this.selectedNodes) : new Set<number>(),
+      ),
+    })
+    if (action === null) {
       return
     }
 
-    if (!event.shiftKey) {
+    if (shouldClearSelectionOnStagePointerDown(action, event.shiftKey)) {
       this.clearSelectionState()
     }
-
-    this.marqueeState = createMarqueeState(
-      event.pointerId,
-      event.global.x,
-      event.global.y,
-      event.shiftKey ? new Set(this.selectedNodes) : new Set<number>(),
-    )
-    this.drawMarquee()
+    if (action === 'marquee') {
+      this.drawMarquee()
+    }
     this.updateCanvasCursor()
   }
 
@@ -1042,190 +1106,280 @@ export class GraphEditor {
   }
 
   private readonly handlePointerMove = (event: FederatedPointerEvent) => {
-    if (this.slotDragState && event.pointerId === this.slotDragState.pointerId) {
-      const worldPoint = this.screenToWorld(event.global.x, event.global.y)
-      this.slotDragState.currentX = worldPoint.x
-      this.slotDragState.currentY = worldPoint.y
-
-      if (!this.slotDragState.moved) {
-        const anchorScreen = this.worldToScreen(this.slotDragState.anchorX, this.slotDragState.anchorY)
-        if (!shouldStartSlotDrag(anchorScreen.x, anchorScreen.y, event.global.x, event.global.y, DRAG_THRESHOLD)) return
-        this.slotDragState.moved = true
-        this.callbacks.onDragStart?.()
-        if (this.slotDragState.linkIndex !== null) {
-          this.redrawEdge(this.slotDragState.linkIndex)
+    switch (getInteractionKind(this.interactionState)) {
+      case 'slot-drag': {
+        const slotDragState = this.slotDragState
+        if (!slotDragState) {
+          return
         }
-      }
+        if (event.pointerId !== slotDragState.pointerId) {
+          return
+        }
 
-      const previousTarget = this.slotDragState.target
-      const newTarget = this.findSlotAt(
-        worldPoint.x,
-        worldPoint.y,
-        this.slotDragState.sourceNodeIndex,
-      )
-      this.slotDragState.target = newTarget
+        const worldPoint = this.screenToWorld(event.global.x, event.global.y)
+        let nextSlotDragState: SlotDragState = {
+          ...slotDragState,
+          currentX: worldPoint.x,
+          currentY: worldPoint.y,
+        }
 
-      for (const nodeIndex of getChangedSlotTargetNodeIndexes(previousTarget, newTarget)) {
-        this.redrawNodeFrame(nodeIndex)
-      }
-
-      if (this.slotDragState.linkIndex !== null) {
-        this.redrawEdge(this.slotDragState.linkIndex, true)
-      }
-      this.drawDragPreview()
-      this.updateCanvasCursor()
-      return
-    }
-
-    if (this.dragState && event.pointerId === this.dragState.pointerId) {
-      const movedEnough = hasPointerMovedEnough(
-        this.dragState.startScreenX,
-        this.dragState.startScreenY,
-        event.global.x,
-        event.global.y,
-        DRAG_THRESHOLD,
-      )
-
-      if (!this.dragState.moved && !movedEnough) {
-        return
-      }
-
-      if (!this.dragState.moved) {
-        if (!this.sliceState) {
+        if (!nextSlotDragState.moved) {
+          const anchorScreen = this.worldToScreen(slotDragState.anchorX, slotDragState.anchorY)
+          if (!shouldStartSlotDrag(anchorScreen.x, anchorScreen.y, event.global.x, event.global.y, DRAG_THRESHOLD)) return
+          nextSlotDragState = {
+            ...nextSlotDragState,
+            moved: true,
+          }
           this.callbacks.onDragStart?.()
+          if (slotDragState.linkIndex !== null) {
+            this.redrawEdge(slotDragState.linkIndex)
+          }
         }
-      }
-      this.dragState.moved = true
-      this.updateCanvasCursor()
-      const worldPoint = this.screenToWorld(event.global.x, event.global.y)
-      const plan = buildNodeDragPlan({
-        dragState: this.dragState,
-        worldX: worldPoint.x,
-        worldY: worldPoint.y,
-        snapEnabled: this.store.snapEnabled,
-        snapSize: this.store.snapSize,
-        nodes: this.getGraphNodes(),
-        links: this.store.links,
-        outgoing: this.getOutgoingLinks(),
-        incoming: this.getIncomingLinks(),
-        resolveNodeGroupMove: (nodeIndexes, originPositions, deltaX, deltaY) =>
-          this.resolveNodeGroupMove(nodeIndexes, originPositions, deltaX, deltaY),
-      })
 
-      for (const [nodeIndex, [resolvedX, resolvedY]] of plan.positions) {
-        this.setNodePosition(nodeIndex, resolvedX, resolvedY)
-        this.invalidateConnectorAssignments(nodeIndex)
-        const nodeView = this.nodeViews.get(nodeIndex)
-        nodeView?.container.position.set(resolvedX, resolvedY)
-        this.invalidateNodeTransform(nodeIndex)
-      }
+        const previousTarget = slotDragState.target
+        const newTarget = this.findSlotAt(
+          worldPoint.x,
+          worldPoint.y,
+          slotDragState.sourceNodeIndex,
+        )
+        nextSlotDragState = {
+          ...nextSlotDragState,
+          target: newTarget,
+        }
+        updateSlotDragInteraction(this.interactionActor, nextSlotDragState)
 
-      for (const linkIndex of plan.priorityEdgeIndexes) {
-        this.enqueueEdgeRoute(linkIndex, true)
-      }
+        for (const nodeIndex of getChangedSlotTargetNodeIndexes(previousTarget, newTarget)) {
+          this.redrawNodeFrame(nodeIndex)
+        }
 
-      for (const nodeIndex of plan.affectedNodeIndexes) {
-        this.redrawNodeFrame(nodeIndex)
-      }
-
-      this.refreshVisibility()
-      if (!this.sliceState) {
-        this.callbacks.onDragMove?.()
-      }
-      return
-    }
-
-    if (this.marqueeState && event.pointerId === this.marqueeState.pointerId) {
-      const movedEnough = hasPointerMovedEnough(
-        this.marqueeState.startX,
-        this.marqueeState.startY,
-        event.global.x,
-        event.global.y,
-        DRAG_THRESHOLD,
-      )
-
-      if (!this.marqueeState.moved && !movedEnough) {
+        if (slotDragState.linkIndex !== null) {
+          this.redrawEdge(slotDragState.linkIndex, true)
+        }
+        this.drawDragPreview()
+        this.updateCanvasCursor()
         return
       }
+      case 'node-drag': {
+        const dragState = this.dragState
+        if (!dragState) {
+          return
+        }
+        if (event.pointerId !== dragState.pointerId) {
+          return
+        }
 
-      this.marqueeState.moved = true
-      this.marqueeState.currentX = event.global.x
-      this.marqueeState.currentY = event.global.y
-      this.applyMarqueeSelection()
-      this.drawMarquee()
-      this.updateCanvasCursor()
-      return
-    }
+        const movedEnough = hasPointerMovedEnough(
+          dragState.startScreenX,
+          dragState.startScreenY,
+          event.global.x,
+          event.global.y,
+          DRAG_THRESHOLD,
+        )
 
-    if (this.panState && event.pointerId === this.panState.pointerId) {
-      const movedEnough = hasPointerMovedEnough(
-        this.panState.startX,
-        this.panState.startY,
-        event.global.x,
-        event.global.y,
-        DRAG_THRESHOLD,
-      )
+        if (!dragState.moved && !movedEnough) {
+          return
+        }
 
-      if (!this.panState.moved && !movedEnough) {
+        let nextDragState = dragState
+        if (!dragState.moved) {
+          if (!this.sliceState) {
+            this.callbacks.onDragStart?.()
+          }
+          this.clearHoverFeedback()
+          nextDragState = {
+            ...dragState,
+            moved: true,
+          }
+        }
+        if (nextDragState === dragState) {
+          nextDragState = {
+            ...dragState,
+            moved: true,
+          }
+        }
+        updateNodeDragInteraction(this.interactionActor, nextDragState)
+        this.updateCanvasCursor()
+        const worldPoint = this.screenToWorld(event.global.x, event.global.y)
+        const plan = buildNodeDragPlan({
+          dragState: nextDragState,
+          worldX: worldPoint.x,
+          worldY: worldPoint.y,
+          nodes: this.getGraphNodes(),
+          links: this.store.links,
+          outgoing: this.getOutgoingLinks(),
+          incoming: this.getIncomingLinks(),
+          resolveNodePosition: (x, y) => this.store.resolveNodePosition(x, y),
+          resolveNodeGroupMove: (nodeIndexes, originPositions, deltaX, deltaY) =>
+            this.resolveNodeGroupMove(nodeIndexes, originPositions, deltaX, deltaY),
+        })
+
+        for (const [nodeIndex, [resolvedX, resolvedY]] of plan.positions) {
+          this.setNodePosition(nodeIndex, resolvedX, resolvedY)
+          this.invalidateConnectorAssignments(nodeIndex)
+          const nodeView = this.nodeViews.get(nodeIndex)
+          nodeView?.container.position.set(resolvedX, resolvedY)
+          this.invalidateNodeTransform(nodeIndex)
+        }
+
+        for (const linkIndex of plan.priorityEdgeIndexes) {
+          this.enqueueEdgeRoute(linkIndex, true)
+        }
+
+        for (const nodeIndex of plan.affectedNodeIndexes) {
+          this.redrawNodeFrame(nodeIndex)
+        }
+
+        this.refreshVisibility()
+        if (!this.sliceState) {
+          this.callbacks.onDragMove?.()
+        }
         return
       }
+      case 'marquee': {
+        const marqueeState = this.marqueeState
+        if (!marqueeState) {
+          return
+        }
+        if (event.pointerId !== marqueeState.pointerId) {
+          return
+        }
 
-      this.panState.moved = true
-      this.updateCanvasCursor()
-      this.setView(
-        this.panState.viewX + (event.global.x - this.panState.startX),
-        this.panState.viewY + (event.global.y - this.panState.startY),
-        this.zoom,
-      )
+        const movedEnough = hasPointerMovedEnough(
+          marqueeState.startX,
+          marqueeState.startY,
+          event.global.x,
+          event.global.y,
+          DRAG_THRESHOLD,
+        )
+
+        if (!marqueeState.moved && !movedEnough) {
+          return
+        }
+
+        updateMarqueeInteraction(this.interactionActor, {
+          ...marqueeState,
+          moved: true,
+          currentX: event.global.x,
+          currentY: event.global.y,
+        })
+        this.applyMarqueeSelection()
+        this.drawMarquee()
+        this.updateCanvasCursor()
+        return
+      }
+      case 'pan': {
+        const panState = this.panState
+        if (!panState) {
+          return
+        }
+        if (event.pointerId !== panState.pointerId) {
+          return
+        }
+
+        const movedEnough = hasPointerMovedEnough(
+          panState.startX,
+          panState.startY,
+          event.global.x,
+          event.global.y,
+          DRAG_THRESHOLD,
+        )
+
+        if (!panState.moved && !movedEnough) {
+          return
+        }
+
+        if (!panState.moved) {
+          this.clearHoverFeedback()
+        }
+        const nextPanState = {
+          ...panState,
+          moved: true,
+        }
+        updatePanInteraction(this.interactionActor, nextPanState)
+        this.updateCanvasCursor()
+        this.setView(
+          panState.viewX + (event.global.x - panState.startX),
+          panState.viewY + (event.global.y - panState.startY),
+          this.zoom,
+        )
+        return
+      }
+      case 'idle':
+        return
     }
   }
 
   private readonly handleWindowPointerUp = (event: PointerEvent) => {
-    if (this.slotDragState && event.pointerId === this.slotDragState.pointerId) {
-      if (this.slotDragState.moved) {
+    const slotDragState = this.slotDragState
+    if (slotDragState && event.pointerId === slotDragState.pointerId) {
+      if (slotDragState.moved) {
         this.completeSlotDrag()
       }
-      this.slotDragState = null
+      finishSlotDragInteraction(this.interactionActor)
       this.dragPreview.clear()
       this.updateCanvasCursor()
     }
   }
 
   private readonly handlePointerUp = (event: FederatedPointerEvent) => {
-    if (this.dragState && event.pointerId === this.dragState.pointerId) {
-      this.refreshHighlights()
+    switch (getInteractionKind(this.interactionState)) {
+      case 'node-drag': {
+        const dragState = this.dragState
+        if (!dragState) {
+          return
+        }
+        if (event.pointerId !== dragState.pointerId) {
+          return
+        }
 
-      if (this.dragState.moved && !this.sliceState) {
-        this.callbacks.onGraphChange?.()
+        this.refreshHighlights()
+        if (dragState.moved && !this.sliceState) {
+          this.callbacks.onGraphChange?.()
+        }
+        finishNodeDragInteraction(this.interactionActor)
+        this.updateCanvasCursor()
+        return
       }
-      this.dragState = null
-      this.updateCanvasCursor()
-    }
+      case 'pan': {
+        const panState = this.panState
+        if (!panState || event.pointerId !== panState.pointerId) {
+          return
+        }
 
-    if (this.panState && event.pointerId === this.panState.pointerId) {
-      if (!this.panState.moved) {
-        if (!this.spacePressed) {
+        if (shouldClearSelectionOnPanPointerUp(this.interactionState, this.spacePressed)) {
           this.clearSelectionState()
         }
+        finishPanInteraction(this.interactionActor)
+        this.updateCanvasCursor()
+        return
       }
-      this.panState = null
-      this.updateCanvasCursor()
-    }
+      case 'marquee': {
+        const marqueeState = this.marqueeState
+        if (!marqueeState) {
+          return
+        }
+        if (event.pointerId !== marqueeState.pointerId) {
+          return
+        }
 
-    if (this.marqueeState && event.pointerId === this.marqueeState.pointerId) {
-      if (this.marqueeState.moved) {
-        this.applyMarqueeSelection(true)
-      } else {
-        const baseSelection = [...this.marqueeState.baseSelection]
-        this.applyNodeSelection(
-          baseSelection,
-          baseSelection.length ? baseSelection[baseSelection.length - 1] : null,
-          false,
-        )
+        if (marqueeState.moved) {
+          this.applyMarqueeSelection(true)
+        } else {
+          const baseSelection = [...marqueeState.baseSelection]
+          this.applyNodeSelection(
+            baseSelection,
+            baseSelection.length ? baseSelection[baseSelection.length - 1] : null,
+            false,
+          )
+        }
+        finishMarqueeInteraction(this.interactionActor)
+        this.marqueeOverlay.clear()
+        this.updateCanvasCursor()
+        return
       }
-      this.marqueeState = null
-      this.marqueeOverlay.clear()
-      this.updateCanvasCursor()
+      case 'slot-drag':
+      case 'idle':
+        return
     }
   }
 
@@ -1475,15 +1629,7 @@ export class GraphEditor {
   }
 
   private updateCanvasCursor() {
-    this.app.canvas.style.cursor = getCanvasCursor({
-      slotDragMoved: !!this.slotDragState?.moved,
-      dragMoved: !!this.dragState?.moved,
-      panMoved: !!this.panState?.moved,
-      hasMarquee: !!this.marqueeState,
-      hasDrag: !!this.dragState,
-      hasPan: !!this.panState,
-      spacePressed: this.spacePressed,
-    })
+    this.app.canvas.style.cursor = getCursorForInteractionState(this.interactionState, this.spacePressed)
   }
 
   private applyMarqueeSelection(notify = false) {
@@ -1737,11 +1883,10 @@ export class GraphEditor {
     graphics.rect(0, 0, this.app.screen.width, this.app.screen.height).fill({ color: 0x06090d })
 
     const bounds = getVisibleWorldBounds(this.getViewState(), this.app.screen)
-    let step = BACKGROUND_GRID
-
-    while (step * this.zoom < 18) {
-      step *= 2
-    }
+    const step = getVisibleGridStep({
+      enabled: this.store.snapEnabled,
+      size: this.store.snapSize,
+    }, this.zoom, BACKGROUND_MIN_SCREEN_STEP)
 
     const dotSize = clamp(Math.round(this.zoom * 2), 1, 3)
     const startX = Math.floor(bounds.x / step) * step
@@ -2201,7 +2346,8 @@ export class GraphEditor {
       return
     }
 
-    this.sliceState.nodesByIndex.get(index)?.setPosition(x, y)
+    const [resolvedX, resolvedY] = this.store.resolveNodePosition(x, y)
+    this.sliceState.nodesByIndex.get(index)?.setPosition(resolvedX, resolvedY)
   }
 
   private getRouteNodes() {
@@ -2273,7 +2419,8 @@ export class GraphEditor {
       })
 
       for (const [nodeIndex, position] of layoutPositions) {
-        nextNodesByIndex.get(nodeIndex)?.setPosition(position[0], position[1])
+        const [resolvedX, resolvedY] = this.store.resolveNodePosition(position[0], position[1])
+        nextNodesByIndex.get(nodeIndex)?.setPosition(resolvedX, resolvedY)
       }
     }
 
@@ -2289,10 +2436,7 @@ export class GraphEditor {
   }
 
   private resetInteractionState() {
-    this.dragState = null
-    this.panState = null
-    this.marqueeState = null
-    this.slotDragState = null
+    resetInteraction(this.interactionActor)
     this.dragPreview.clear()
     this.marqueeOverlay.clear()
     this.updateCanvasCursor()
@@ -2320,6 +2464,14 @@ export class GraphEditor {
       this.app.screen.width / 2,
       this.app.screen.height / 2,
     )
+  }
+
+  getInteractionKind() {
+    return getInteractionKind(this.interactionState)
+  }
+
+  allowsShortcut(shortcutId: string) {
+    return isShortcutAllowedForInteraction(this.interactionState, shortcutId)
   }
 
   private applyNodeSelection(
@@ -2359,6 +2511,37 @@ export class GraphEditor {
 
   setSingleNodeSelection(index: number | null) {
     this.applyNodeSelection(index === null ? [] : [index], index, false)
+  }
+
+  private clearHoverFeedback() {
+    const previousHoveredSlotNode = this.hoveredSlot?.nodeIndex ?? null
+    const previousHoveredNode = this.hoveredNode
+    const previousHoveredLink = this.hoveredLink
+
+    this.hoveredSlot = null
+    this.hoveredNode = null
+    this.hoveredLink = null
+
+    if (previousHoveredSlotNode !== null) {
+      const slotView = this.nodeViews.get(previousHoveredSlotNode)
+      if (slotView) {
+        slotView.container.cursor = 'grab'
+      }
+      this.redrawNodeFrame(previousHoveredSlotNode)
+    }
+
+    if (previousHoveredNode !== null && previousHoveredNode !== previousHoveredSlotNode) {
+      this.redrawNodeFrame(previousHoveredNode)
+    }
+
+    if (previousHoveredLink !== null) {
+      for (const nodeIndex of getAffectedNodeIndexesForHoveredLinkChange(previousHoveredLink, null, this.store.links)) {
+        this.redrawNodeFrame(nodeIndex)
+      }
+      for (const linkIndex of this.edgeViews.keys()) {
+        this.redrawEdge(linkIndex)
+      }
+    }
   }
 
   getNodeLayoutSize(index: number) {
@@ -2412,6 +2595,9 @@ export class GraphEditor {
   }
 
   private setHoveredNode(index: number | null) {
+    if (index !== null && !canHoverInteractionTarget(this.interactionState, 'node')) {
+      return
+    }
     if (this.hoveredNode === index) {
       return
     }
@@ -2427,6 +2613,9 @@ export class GraphEditor {
   }
 
   setHoveredLink(index: number | null) {
+    if (index !== null && !canHoverInteractionTarget(this.interactionState, 'link')) {
+      return
+    }
     if (this.hoveredLink === index) {
       return
     }
@@ -2442,6 +2631,9 @@ export class GraphEditor {
   }
 
   private setHoveredSlot(slot: HoveredSlotState | null) {
+    if (slot !== null && !canHoverInteractionTarget(this.interactionState, 'slot')) {
+      return
+    }
     if (isSameHoveredSlot(this.hoveredSlot, slot)) {
       return
     }

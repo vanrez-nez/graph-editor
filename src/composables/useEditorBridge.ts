@@ -157,7 +157,21 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     },
   }
 
-  useShortcuts(actions)
+  useShortcuts(actions, {
+    isEnabled: (shortcut) => {
+      if (
+        ui.sidebarOpen ||
+        ui.documentModalOpen ||
+        ui.relationTypesModalOpen ||
+        ui.shortcutsModalOpen ||
+        ui.confirmModalOpen
+      ) {
+        return false
+      }
+
+      return editor.value?.allowsShortcut(shortcut.id) ?? false
+    },
+  })
 
   async function init() {
     if (!canvasHost.value) return

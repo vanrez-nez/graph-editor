@@ -1,6 +1,5 @@
 import type { GraphLinkTuple, GraphNodeTuple } from './model'
 import type { NodeDragState } from './interactionState'
-import { snapValue } from './utils'
 
 export interface NodeDragPlan {
   positions: Map<number, [number, number]>
@@ -12,12 +11,11 @@ export function buildNodeDragPlan(params: {
   dragState: NodeDragState
   worldX: number
   worldY: number
-  snapEnabled: boolean
-  snapSize: number
   nodes: GraphNodeTuple[]
   links: GraphLinkTuple[]
   outgoing: number[][]
   incoming: number[][]
+  resolveNodePosition: (x: number, y: number) => [number, number]
   resolveNodeGroupMove: (
     nodeIndexes: number[],
     originPositions: Map<number, [number, number]>,
@@ -25,15 +23,12 @@ export function buildNodeDragPlan(params: {
     deltaY: number,
   ) => [number, number]
 }) {
-  const { dragState, worldX, worldY, snapEnabled, snapSize, nodes, links, outgoing, incoming, resolveNodeGroupMove } = params
+  const { dragState, worldX, worldY, nodes, links, outgoing, incoming, resolveNodePosition, resolveNodeGroupMove } = params
 
   let nextX = worldX - dragState.offsetX
   let nextY = worldY - dragState.offsetY
 
-  if (snapEnabled) {
-    nextX = snapValue(nextX, snapSize)
-    nextY = snapValue(nextY, snapSize)
-  }
+  ;[nextX, nextY] = resolveNodePosition(nextX, nextY)
 
   const [originPrimaryX, originPrimaryY] = dragState.originPositions.get(dragState.nodeIndex)
     ?? nodes[dragState.nodeIndex][3]

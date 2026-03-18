@@ -4,6 +4,7 @@ import { GraphStore, NODE_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData
 import { createEmptyGraph, createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
+import { findNearestFreeNodePosition } from '../graph/nodePlacement'
 import { debounce } from '../utils'
 
 const MAX_UNDO = 50
@@ -37,54 +38,6 @@ function resolveNewNodeIdentity(store: GraphStore) {
     id: `node_${ordinal}`,
     title: `Node ${ordinal}`,
   }
-}
-
-function snapCoordinate(value: number, snapEnabled: boolean, snapSize: number) {
-  if (!snapEnabled) {
-    return Math.round(value)
-  }
-
-  return Math.round(value / snapSize) * snapSize
-}
-
-function isNodePositionOccupied(nodes: GraphNodeTuple[], x: number, y: number) {
-  return nodes.some(([, , , [nodeX, nodeY]]) =>
-    Math.abs(nodeX - x) < NODE_WIDTH * 0.75 &&
-    Math.abs(nodeY - y) < NODE_HEIGHT * 0.75,
-  )
-}
-
-function resolveNewNodePosition(store: GraphStore, x: number, y: number): [number, number] {
-  const baseX = snapCoordinate(x, store.snapEnabled, store.snapSize)
-  const baseY = snapCoordinate(y, store.snapEnabled, store.snapSize)
-
-  if (!isNodePositionOccupied(store.nodes, baseX, baseY)) {
-    return [baseX, baseY]
-  }
-
-  const stepX = Math.max(store.snapSize * 2, 96)
-  const stepY = Math.max(store.snapSize * 2, 72)
-
-  for (let ring = 1; ring <= 24; ring += 1) {
-    const candidates: Array<[number, number]> = [
-      [baseX + stepX * ring, baseY],
-      [baseX + stepX * ring, baseY + stepY * ring],
-      [baseX, baseY + stepY * ring],
-      [baseX - stepX * ring, baseY + stepY * ring],
-      [baseX - stepX * ring, baseY],
-      [baseX - stepX * ring, baseY - stepY * ring],
-      [baseX, baseY - stepY * ring],
-      [baseX + stepX * ring, baseY - stepY * ring],
-    ]
-
-    for (const [candidateX, candidateY] of candidates) {
-      if (!isNodePositionOccupied(store.nodes, candidateX, candidateY)) {
-        return [candidateX, candidateY]
-      }
-    }
-  }
-
-  return [baseX + stepX, baseY + stepY]
 }
 
 export const useGraphStore = defineStore('graph', () => {
@@ -235,13 +188,18 @@ export const useGraphStore = defineStore('graph', () => {
 
     const store = graphStoreInstance.value
     const center = editor.getViewportCenter()
-    const position = resolveNewNodePosition(
-      store,
-      center.x - NODE_WIDTH / 2,
-      center.y - NODE_HEIGHT / 2,
-    )
+    const position: [number, number] = findNearestFreeNodePosition({
+      x: center.x - NODE_WIDTH / 2,
+      y: center.y - NODE_HEIGHT / 2,
+      width: NODE_WIDTH,
+      height: NODE_HEIGHT,
+      nodes: store.nodes,
+      getNodeWidth: () => NODE_WIDTH,
+      getNodeHeight: () => NODE_HEIGHT,
+      snap: (value) => store.resolveNodeCoordinate(value),
+    })
     const { id, title } = resolveNewNodeIdentity(store)
-    const nodeIndex = store.nodes.push([id, title, '', position]) - 1
+    const nodeIndex = store.addNode(id, title, '', position[0], position[1])
 
     selectedNodeCount.value = 1
     editor.rebuild()
@@ -500,7 +458,7 @@ export const useGraphStore = defineStore('graph', () => {
       while (s.hasNodeId(newId)) {
         newId = `${id}_${suffix++}`
       }
-      s.nodes.push([newId, title, desc, [x + PASTE_OFFSET, y + PASTE_OFFSET]])
+      s.addNode(newId, title, desc, x + PASTE_OFFSET, y + PASTE_OFFSET)
     }
 
     // Add links

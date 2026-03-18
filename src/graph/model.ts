@@ -5,6 +5,7 @@ import {
   type LinkEndpointPreferences,
   type LinkEndpointTuple,
 } from './linkSlots'
+import { snapWorldPoint, snapWorldValue } from './grid'
 
 export const NODE_WIDTH = 440
 export const NODE_HEIGHT = 120
@@ -187,7 +188,7 @@ export function normalizeGraphData(input: unknown): GraphData {
   }
 
   const ln = normalizeLinks(input.ln, parsedNodes.length, rt.length, nodeIdToIndex, relLabelToIndex)
-  const nd = applyAutoLayout(parsedNodes, ln)
+  const nd = normalizeNodePositions(applyAutoLayout(parsedNodes, ln), cfg)
 
   const seenIds = new Set<string>()
   for (const [id] of nd) {
@@ -317,7 +318,13 @@ export class GraphStore {
     if (!node) {
       return
     }
-    node[3] = [x, y]
+    node[3] = this.resolveNodePosition(x, y)
+  }
+
+  addNode(id: string, title: string, description: string, x: number, y: number) {
+    const [resolvedX, resolvedY] = this.resolveNodePosition(x, y)
+    this.nodes.push([id, title, description, [resolvedX, resolvedY]])
+    return this.nodes.length - 1
   }
 
   setSnap(enabled: boolean, size: number) {
@@ -327,6 +334,20 @@ export class GraphStore {
       snap: nextSize,
       snapOn: enabled,
     }
+  }
+
+  resolveNodePosition(x: number, y: number): [number, number] {
+    return snapWorldPoint(x, y, {
+      enabled: this.snapEnabled,
+      size: this.snapSize,
+    })
+  }
+
+  resolveNodeCoordinate(value: number) {
+    return snapWorldValue(value, {
+      enabled: this.snapEnabled,
+      size: this.snapSize,
+    })
   }
 
   isRelationInUse(index: number): boolean {
@@ -745,6 +766,16 @@ function applyAutoLayout(nodes: ParsedGraphNodeTuple[], links: GraphLinkTuple[])
   })
 
   return assigned
+}
+
+function normalizeNodePositions(nodes: GraphNodeTuple[], cfg?: GraphConfig): GraphNodeTuple[] {
+  return nodes.map(([id, title, description, [x, y]]) => {
+    const [resolvedX, resolvedY] = snapWorldPoint(x, y, {
+      enabled: cfg?.snapOn ?? true,
+      size: cfg?.snap ?? 24,
+    })
+    return [id, title, description, [resolvedX, resolvedY]]
+  })
 }
 
 function calculateNodeLevels(nodeCount: number, links: GraphLinkTuple[]) {

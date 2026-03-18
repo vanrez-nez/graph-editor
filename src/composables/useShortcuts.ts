@@ -2,6 +2,10 @@ import { onBeforeUnmount } from 'vue'
 import { shortcuts } from '../shortcuts/shortcuts'
 import type { ShortcutDescriptor, ShortcutActions } from '../shortcuts/types'
 
+interface ShortcutOptions {
+  isEnabled?: (shortcut: ShortcutDescriptor, event: KeyboardEvent) => boolean
+}
+
 function matchesModifiers(event: KeyboardEvent, modifiers: ShortcutDescriptor['modifiers']): boolean {
   const wantMod = modifiers.includes('mod')
   const wantShift = modifiers.includes('shift')
@@ -33,7 +37,7 @@ function findMatch(event: KeyboardEvent): ShortcutDescriptor | undefined {
   )
 }
 
-export function useShortcuts(actions: ShortcutActions) {
+export function useShortcuts(actions: ShortcutActions, options: ShortcutOptions = {}) {
   const handleKeyDown = (event: KeyboardEvent) => {
     if (isInputFocused(event.target)) {
       const match = findMatch(event)
@@ -42,6 +46,7 @@ export function useShortcuts(actions: ShortcutActions) {
 
     const match = findMatch(event)
     if (!match) return
+    if (options.isEnabled && !options.isEnabled(match, event)) return
 
     const handler = actions[match.id]
     if (!handler) return
