@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
-import { GraphStore, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
-import { createSampleGraph } from '../graph/sample'
+import { GraphStore, NODE_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
+import { createEmptyGraph, createSampleGraph } from '../graph/sample'
 import type { GraphEditor } from '../graph/editor'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
 import { debounce } from '../utils'
@@ -24,6 +24,67 @@ function loadFromStorage(): GraphData | null {
   } catch {
     return null
   }
+}
+
+function resolveNewNodeIdentity(store: GraphStore) {
+  let ordinal = store.nodes.length + 1
+
+  while (store.hasNodeId(`node_${ordinal}`)) {
+    ordinal += 1
+  }
+
+  return {
+    id: `node_${ordinal}`,
+    title: `Node ${ordinal}`,
+  }
+}
+
+function snapCoordinate(value: number, snapEnabled: boolean, snapSize: number) {
+  if (!snapEnabled) {
+    return Math.round(value)
+  }
+
+  return Math.round(value / snapSize) * snapSize
+}
+
+function isNodePositionOccupied(nodes: GraphNodeTuple[], x: number, y: number) {
+  return nodes.some(([, , , [nodeX, nodeY]]) =>
+    Math.abs(nodeX - x) < NODE_WIDTH * 0.75 &&
+    Math.abs(nodeY - y) < NODE_HEIGHT * 0.75,
+  )
+}
+
+function resolveNewNodePosition(store: GraphStore, x: number, y: number): [number, number] {
+  const baseX = snapCoordinate(x, store.snapEnabled, store.snapSize)
+  const baseY = snapCoordinate(y, store.snapEnabled, store.snapSize)
+
+  if (!isNodePositionOccupied(store.nodes, baseX, baseY)) {
+    return [baseX, baseY]
+  }
+
+  const stepX = Math.max(store.snapSize * 2, 96)
+  const stepY = Math.max(store.snapSize * 2, 72)
+
+  for (let ring = 1; ring <= 24; ring += 1) {
+    const candidates: Array<[number, number]> = [
+      [baseX + stepX * ring, baseY],
+      [baseX + stepX * ring, baseY + stepY * ring],
+      [baseX, baseY + stepY * ring],
+      [baseX - stepX * ring, baseY + stepY * ring],
+      [baseX - stepX * ring, baseY],
+      [baseX - stepX * ring, baseY - stepY * ring],
+      [baseX, baseY - stepY * ring],
+      [baseX + stepX * ring, baseY - stepY * ring],
+    ]
+
+    for (const [candidateX, candidateY] of candidates) {
+      if (!isNodePositionOccupied(store.nodes, candidateX, candidateY)) {
+        return [candidateX, candidateY]
+      }
+    }
+  }
+
+  return [baseX + stepX, baseY + stepY]
 }
 
 export const useGraphStore = defineStore('graph', () => {
@@ -156,6 +217,30 @@ export const useGraphStore = defineStore('graph', () => {
     snapshot()
     graphStoreInstance.value.addLink(from, rel, to)
     editor.rebuildEdges()
+    notify()
+  }
+
+  function createNode(editor: GraphEditor) {
+    snapshot()
+    clearSnapshotField()
+
+    if (editor.sliceActive) {
+      editor.closeSlice()
+    }
+
+    const store = graphStoreInstance.value
+    const center = editor.getViewportCenter()
+    const position = resolveNewNodePosition(
+      store,
+      center.x - NODE_WIDTH / 2,
+      center.y - NODE_HEIGHT / 2,
+    )
+    const { id, title } = resolveNewNodeIdentity(store)
+    const nodeIndex = store.nodes.push([id, title, '', position]) - 1
+
+    selectedNodeCount.value = 1
+    editor.rebuild()
+    editor.setSingleNodeSelection(nodeIndex)
     notify()
   }
 
@@ -298,6 +383,8 @@ export const useGraphStore = defineStore('graph', () => {
     graphStoreInstance.value = new GraphStore(data)
     undoStack.length = 0
     redoStack.length = 0
+    clearSnapshotField()
+    selectedNodeCount.value = 0
     editor.setStore(graphStoreInstance.value)
     notify()
     dirty.value = false
@@ -307,6 +394,19 @@ export const useGraphStore = defineStore('graph', () => {
     graphStoreInstance.value = new GraphStore(createSampleGraph())
     undoStack.length = 0
     redoStack.length = 0
+    clearSnapshotField()
+    selectedNodeCount.value = 0
+    editor.setStore(graphStoreInstance.value)
+    notify()
+    dirty.value = false
+  }
+
+  function newDocument(editor: GraphEditor) {
+    graphStoreInstance.value = new GraphStore(createEmptyGraph())
+    undoStack.length = 0
+    redoStack.length = 0
+    clearSnapshotField()
+    selectedNodeCount.value = 0
     editor.setStore(graphStoreInstance.value)
     notify()
     dirty.value = false
@@ -447,6 +547,7 @@ export const useGraphStore = defineStore('graph', () => {
     removeLink,
     removeLinkByIndex,
     addLink,
+    createNode,
     setNodeSelection,
     setLinkSelection,
     setSelectedNodeCount,
@@ -462,6 +563,7 @@ export const useGraphStore = defineStore('graph', () => {
     setDescription,
     loadData,
     loadSample,
+    newDocument,
     saveToFile,
     loadFromFile,
     copySelection,

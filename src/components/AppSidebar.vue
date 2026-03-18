@@ -2,10 +2,12 @@
 import { inject, type Ref } from 'vue'
 import { useUIStore } from '../stores/ui'
 import { useGraphStore } from '../stores/graph'
+import { useDocumentStore } from '../stores/documents'
 import { BaseButton, MenuItem } from './ui'
-import { createElement, Upload, Download, Files, Keyboard, X } from 'lucide'
+import { createElement, FilePlus2, Upload, Download, Files, Keyboard, X } from 'lucide'
 import type { GraphEditor } from '../graph/editor'
 
+const newDocumentHtml = createElement(FilePlus2).outerHTML
 const uploadHtml = createElement(Upload).outerHTML
 const downloadHtml = createElement(Download).outerHTML
 const filesHtml = createElement(Files).outerHTML
@@ -14,8 +16,36 @@ const xHtml = createElement(X).outerHTML
 
 const ui = useUIStore()
 const graph = useGraphStore()
+const docs = useDocumentStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
 const fileInput = inject<Ref<HTMLInputElement | null>>('fileInput')!
+
+function quickSave() {
+  const name = graph.getStore().name.trim() || 'Untitled'
+  const data = graph.getStore().cloneData()
+  docs.saveDocument(name, data)
+  graph.markClean()
+}
+
+function proceedNewDocument() {
+  if (!editor.value) return
+  graph.newDocument(editor.value)
+}
+
+function handleNewDocument() {
+  ui.closeSidebar()
+
+  if (graph.dirty) {
+    ui.requestConfirmation({
+      message: 'Discard unsaved changes and create a new document?',
+      onSave: () => { quickSave(); proceedNewDocument() },
+      onDiscard: () => { proceedNewDocument() },
+    })
+    return
+  }
+
+  proceedNewDocument()
+}
 
 function handleLoad() {
   ui.closeSidebar()
@@ -50,6 +80,7 @@ const appVersion = __APP_VERSION__
       </BaseButton>
     </div>
     <div class="sidebar-actions">
+      <MenuItem :icon-html="newDocumentHtml" @click="handleNewDocument">New document</MenuItem>
       <MenuItem :icon-html="filesHtml" @click="handleDocuments">Documents…</MenuItem>
       <MenuItem :icon-html="uploadHtml" @click="handleLoad">Load JSON…</MenuItem>
       <MenuItem :icon-html="downloadHtml" @click="handleSave">Save JSON…</MenuItem>

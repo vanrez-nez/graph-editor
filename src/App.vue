@@ -7,6 +7,7 @@ import { useEditorBridge } from './composables/useEditorBridge'
 import AppMenu from './components/AppMenu.vue'
 import ViewWidget from './components/ViewWidget.vue'
 import EditWidget from './components/EditWidget.vue'
+import CreateNodeWidget from './components/CreateNodeWidget.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import ContainerPanel from './components/ContainerPanel.vue'
 import NodeMenu from './components/NodeMenu.vue'
@@ -82,6 +83,7 @@ function onFileChange() {
     <section class="canvas-shell">
       <AppMenu />
       <EditWidget />
+      <CreateNodeWidget />
       <ViewWidget />
       <div class="canvas-host" ref="canvasHost"></div>
       <SliceBar

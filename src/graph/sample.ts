@@ -1,5 +1,20 @@
 import type { ReadableGraphData, GraphNodeTuple, ReadableLinkTuple } from './model'
 
+export function createEmptyGraph(): ReadableGraphData {
+  return {
+    v: 1,
+    rt: [],
+    nd: [],
+    ln: [],
+    cfg: {
+      snap: 24,
+      snapOn: true,
+      sl: [2, 4, 2, 4],
+      io: ['#d76c6c', '#4fd487'],
+    },
+  }
+}
+
 export function createSampleGraph(): ReadableGraphData {
   const relationTypes: ReadableGraphData['rt'] = [
     ['depends_on', '#5aa9ff'],

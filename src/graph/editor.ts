@@ -2364,6 +2364,23 @@ export class GraphEditor {
     return new Set([...selection].filter((nodeIndex) => this.sliceState?.visibleNodeSet.has(nodeIndex)))
   }
 
+  getViewportCenter() {
+    return this.screenToWorld(
+      this.app.screen.width / 2,
+      this.app.screen.height / 2,
+    )
+  }
+
+  setSingleNodeSelection(index: number | null) {
+    this.selectedNodes.clear()
+    this.store.setLinkSelection(null)
+    this.store.setNodeSelection(index)
+    if (index !== null) {
+      this.selectedNodes.add(index)
+    }
+    this.refreshHighlights()
+  }
+
   getNodeLayoutSize(index: number) {
     return {
       width: this.getNodeWidth(index),
