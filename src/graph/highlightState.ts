@@ -1,5 +1,6 @@
 import type { GraphLinkTuple } from './model'
 import type { SlotSide } from './linkSlots'
+import { buildEditorGraphViewState } from './editorViewState'
 import { getLinkNodeSet } from './utils'
 
 export interface HoveredSlotState {
@@ -57,26 +58,24 @@ export function computeHighlightTargets(params: {
     getConnectedLinksForSelection,
   } = params
 
-  const hasContext = selectedNodes.size > 0 || selectedLink !== null || hoveredLink !== null
-  const connectedNodes = selectedNodes.size
-    ? getConnectedNodesForSelection(selectedNodes)
-    : selectedLink !== null
-      ? getLinkNodeSet(links[selectedLink])
-      : new Set<number>()
-  const hoveredLinkNodes = hoveredLink !== null
-    ? getLinkNodeSet(links[hoveredLink])
-    : new Set<number>()
-  const connectedLinks = selectedNodes.size
-    ? getConnectedLinksForSelection(selectedNodes)
-    : new Set<number>()
+  const viewState = buildEditorGraphViewState({
+    selectedNodes,
+    selectedLink,
+    hoveredNode,
+    hoveredLink,
+    hoveredSlot: null,
+    slotDrag: null,
+    getNodeIndexAtPoint: () => null,
+    links,
+    getConnectedNodesForSelection,
+    getConnectedLinksForSelection,
+  })
+  const { connectedNodes, connectedLinks, hoveredLinkNodes } = viewState
   const hasNodeDimmingContext = selectedLink !== null || hoveredLink !== null
 
   const nodeAlphaTargets = new Map<number, number>()
   for (const index of nodeIndexes) {
-    const isSelected = selectedNodes.has(index)
-    const isConnected = connectedNodes.has(index)
-    const isHovered = hoveredNode === index
-    const isHoverLinked = hoveredLinkNodes.has(index)
+    const { isSelected, isConnected, isHovered, isHoverLinked } = viewState.getNodeFlags(index)
     nodeAlphaTargets.set(
       index,
       !hasNodeDimmingContext || isSelected || isConnected || isHovered || isHoverLinked ? 1 : dimNodeAlpha,
@@ -85,10 +84,7 @@ export function computeHighlightTargets(params: {
 
   const edgeAlphaTargets = new Map<number, number>()
   for (const index of edgeIndexes) {
-    const isHighlighted = selectedLink !== null
-      ? selectedLink === index
-      : connectedLinks.has(index)
-    const isHovered = hoveredLink === index
+    const { isHighlighted, isHovered } = viewState.getEdgeFlags(index)
     edgeAlphaTargets.set(index, isHighlighted || isHovered ? 1 : dimEdgeAlpha)
   }
 

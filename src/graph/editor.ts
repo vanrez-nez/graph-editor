@@ -57,9 +57,6 @@ import {
 } from './selection'
 import {
   computeHighlightTargets,
-  getAffectedNodeIndexesForHoveredLinkChange,
-  getEffectiveSelectedNodeSet,
-  isSameHoveredSlot,
   type HoveredSlotState,
 } from './highlightState'
 import {
@@ -104,30 +101,45 @@ import {
 import {
   beginNodePointerInteraction,
   beginStagePointerInteraction,
-  canHoverInteractionTarget,
+  clearHoveredSlotForNode,
+  clearHoverState,
+  clearSelection as clearInteractionSelection,
   createEditorInteractionActor,
   finishMarqueeInteraction,
   finishNodeDragInteraction,
   finishPanInteraction,
   finishSlotDragInteraction,
-  getCursorForInteractionState,
   getInteractionKind,
+  getInteractionTransitionEffects,
   getMarqueeState,
-  getNodeSlotInteractivity,
   getNodeDragState,
   getPanState,
+  getHoveredLink as getInteractionHoveredLink,
+  getHoveredNode as getInteractionHoveredNode,
+  getHoveredSlot as getInteractionHoveredSlot,
+  getSelectedLink as getInteractionSelectedLink,
   getSlotDragState,
+  getResolvedSelectedNodeSet,
   isShortcutAllowedForInteraction,
+  matchInteraction,
   resetInteraction,
+  resolveInteractionUiState,
+  setLinkSelection as setInteractionLinkSelection,
+  setNodeSelection as setInteractionNodeSelection,
   shouldClearSelectionOnPanPointerUp,
   shouldClearSelectionOnStagePointerDown,
   updateMarqueeInteraction,
   updateNodeDragInteraction,
+  updateHoveredLink,
+  updateHoveredNode,
+  updateHoveredSlot,
   updatePanInteraction,
   updateSlotDragInteraction,
+  setSpacePressed as setInteractionSpacePressed,
   type EditorInteractionActor,
   type EditorInteractionState,
 } from './editorInteractionMachine'
+import { buildEditorGraphViewState } from './editorViewState'
 import { buildNodeDragPlan } from './nodeDragFlow'
 import {
   getChangedSlotTargetNodeIndexes,
@@ -141,7 +153,7 @@ import {
   type SliceGraphData,
 } from './slice'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from './layout'
-import { clamp, getLinkNodeSet } from './utils'
+import { clamp } from './utils'
 
 const WORLD_PADDING = 160
 const EDGE_THICKNESS = 4
@@ -193,12 +205,19 @@ interface ViewAnimation {
 }
 
 interface EditorCallbacks {
-  onSelectionChange?: () => void
+  onSelectionChange?: (selection: EditorSelectionState) => void
   onGraphChange?: () => void
   onDragStart?: () => void
   onDragMove?: () => void
   onNodeContextMenu?: (payload: { nodeIndex: number, clientX: number, clientY: number }) => void
   onSliceChange?: (payload: { active: boolean, rootCount: number, visibleCount: number }) => void
+}
+
+export interface EditorSelectionState {
+  selectedNodeIndexes: Set<number>
+  selectedNodeIndex: number | null
+  selectedLinkIndex: number | null
+  selectedNodeCount: number
 }
 
 interface SliceState extends SliceGraphData {
@@ -224,18 +243,13 @@ export class GraphEditor {
   private readonly slotSelectionCycle = new Map<string, number>()
   private readonly queuedEdges: number[] = []
   private readonly queuedEdgeSet = new Set<number>()
-  private readonly selectedNodes = new Set<number>()
   private sliceState: SliceState | null = null
-  private hoveredNode: number | null = null
-  private hoveredLink: number | null = null
-  private hoveredSlot: HoveredSlotState | null = null
   private readonly interactionActor: EditorInteractionActor = createEditorInteractionActor()
   private interactionState: EditorInteractionState = this.interactionActor.getSnapshot()
   private readonly interactionSubscription: { unsubscribe(): void }
   private readonly dragPreview = new Graphics()
   private viewAnimation: ViewAnimation | null = null
   private pendingViewSyncFrame: number | null = null
-  private spacePressed = false
   private viewX = 0
   private viewY = 0
   private zoom = 1
@@ -251,7 +265,9 @@ export class GraphEditor {
     this.store = store
     this.callbacks = callbacks
     this.interactionSubscription = this.interactionActor.subscribe((snapshot) => {
+      const previous = this.interactionState
       this.interactionState = snapshot
+      this.handleInteractionStateChange(previous, snapshot)
     })
 
     this.app.stage.eventMode = 'static'
@@ -297,11 +313,22 @@ export class GraphEditor {
     return getSlotDragState(this.interactionState)
   }
 
+  private get hoveredNode() {
+    return getInteractionHoveredNode(this.interactionState)
+  }
+
+  private get hoveredLink() {
+    return getInteractionHoveredLink(this.interactionState)
+  }
+
+  private get hoveredSlot() {
+    return getInteractionHoveredSlot(this.interactionState)
+  }
+
   setStore(store: GraphStore) {
     this.store = store
     this.sliceState = null
     this.cancelPendingViewSync()
-    this.selectedNodes.clear()
     this.clearScene()
     this.buildNodes()
     this.buildEdges()
@@ -313,7 +340,6 @@ export class GraphEditor {
   rebuild() {
     this.stopViewAnimation()
     this.cancelPendingViewSync()
-    this.selectedNodes.clear()
     this.syncSliceState()
     this.clearScene()
     this.buildNodes()
@@ -325,7 +351,19 @@ export class GraphEditor {
   }
 
   get selectedNodeCount() {
-    return this.selectedNodes.size
+    return this.getSelectedNodeSet().size
+  }
+
+  getSelectionState(): EditorSelectionState {
+    const selectedNodeIndexes = this.getSelectedNodeSet()
+    return {
+      selectedNodeIndexes,
+      selectedNodeIndex: selectedNodeIndexes.size === 1
+        ? [...selectedNodeIndexes][0] ?? null
+        : null,
+      selectedLinkIndex: getInteractionSelectedLink(this.interactionState),
+      selectedNodeCount: selectedNodeIndexes.size,
+    }
   }
 
   get sliceActive() {
@@ -376,6 +414,14 @@ export class GraphEditor {
 
   clearSelection() {
     this.clearSelectionState()
+  }
+
+  selectNode(index: number | null) {
+    this.applyNodeSelection(index === null ? [] : [index], index)
+  }
+
+  selectLink(index: number | null) {
+    this.applyLinkSelection(index)
   }
 
   openSlice(nodeIndexes: number[]) {
@@ -601,7 +647,7 @@ export class GraphEditor {
     this.queuedEdgeSet.clear()
     this.overlapState = createInitialOverlapState()
     this.overlapDirty = false
-    this.hoveredLink = null
+    updateHoveredLink(this.interactionActor, this.interactionState, null)
     this.edgeLayer.removeChildren()
     this.buildEdges()
     this.refreshHighlights()
@@ -612,7 +658,7 @@ export class GraphEditor {
     const selectedNodes = this.getSelectedNodeSet()
     const targets = computeHighlightTargets({
       selectedNodes,
-      selectedLink: this.store.selectedLink,
+      selectedLink: getInteractionSelectedLink(this.interactionState),
       hoveredLink: this.hoveredLink,
       hoveredNode: this.hoveredNode,
       links: this.store.links,
@@ -699,7 +745,7 @@ export class GraphEditor {
           event.stopPropagation()
           const slotTarget = this.getSlotPointerTarget(index, localX, localY)
           const selection = resolveNodeSelectionForDrag({
-            selectedNodes: this.selectedNodes,
+            selectedNodes: this.getSelectedNodeSet(),
             index,
             shiftKey: event.shiftKey,
           })
@@ -725,14 +771,12 @@ export class GraphEditor {
           const slotTarget = this.getSlotPointerTarget(index, localX, localY)
           if (slotTarget) {
             this.setHoveredSlot({ nodeIndex: index, side: slotTarget.side, slotIndex: slotTarget.slotIndex })
-          } else if (this.hoveredSlot?.nodeIndex === index) {
-            this.setHoveredSlot(null)
+          } else {
+            clearHoveredSlotForNode(this.interactionActor, this.interactionState, index)
           }
         },
         onPointerLeave: () => {
-          if (this.hoveredSlot?.nodeIndex === index) {
-            this.setHoveredSlot(null)
-          }
+          clearHoveredSlotForNode(this.interactionActor, this.interactionState, index)
           this.setHoveredNode(null)
         },
         onDoubleTap: (event) => {
@@ -780,32 +824,14 @@ export class GraphEditor {
       return
     }
     const nodeHeight = view.height
-    const hoveredLinkNodes = this.hoveredLink !== null
-      ? getLinkNodeSet(this.store.links[this.hoveredLink])
-      : new Set<number>()
-    const selectedNodes = this.getSelectedNodeSet()
-
-    const connectedNodes = selectedNodes.size
-      ? this.getConnectedNodesForSelection(selectedNodes)
-      : this.store.selectedLink !== null
-        ? getLinkNodeSet(this.store.links[this.store.selectedLink])
-        : new Set<number>()
-    const isSelected = selectedNodes.has(index)
-    const isConnected = connectedNodes.has(index)
-    const isHovered = this.hoveredNode === index
-    const isHoverLinked = hoveredLinkNodes.has(index)
-    const frameStyle = computeNodeFrameStyle({
-      isSelected,
-      isConnected,
-      isHovered,
-      isHoverLinked,
-    })
+    const viewState = this.getEditorGraphViewState()
+    const frameStyle = computeNodeFrameStyle(viewState.getNodeFlags(index))
+    const interactionUi = resolveInteractionUiState(this.interactionState)
 
     renderNodeFrameBackground(view.frame, nodeHeight, frameStyle, this.getNodeWidth(index))
-    const { slotsVisible, slotHitAreasActive } = getNodeSlotInteractivity(
-      this.interactionState,
-      frameStyle.slotsActive,
-    )
+    const nodeSlotsActive = viewState.isNodeSlotActive(index)
+    const slotsVisible = nodeSlotsActive && interactionUi.slotVisualsVisible
+    const slotHitAreasActive = nodeSlotsActive && interactionUi.slotHitAreasActive
     this.drawSlotMarkers(index, view.frame, slotsVisible)
     if (view.slotsActive !== slotHitAreasActive) {
       view.slotsActive = slotHitAreasActive
@@ -912,17 +938,9 @@ export class GraphEditor {
     const segments = view.segments
     view.graphics.hitArea = createEdgeHitArea(segments, EDGE_HIT_TOLERANCE)
 
-    const selectedNodes = this.getSelectedNodeSet()
-    const selectedLink = this.store.selectedLink
-    const hoveredLink = this.hoveredLink
-    const connectedLinks = selectedNodes.size ? this.getConnectedLinksForSelection(selectedNodes) : new Set<number>()
+    const viewState = this.getEditorGraphViewState()
     const relationColor = this.store.getRelationColor(relIndex)
-    const isHighlighted = selectedLink !== null ? selectedLink === index : connectedLinks.has(index)
-    const isHovered = hoveredLink === index
-    const hasContext = selectedLink !== null || hoveredLink !== null || selectedNodes.size > 0
-    const dashed = isHovered ||
-      selectedLink === index ||
-      (selectedLink === null && hoveredLink === null && selectedNodes.size === 1 && connectedLinks.has(index))
+    const { isHighlighted, isHovered, hasContext, dashed } = viewState.getEdgeFlags(index)
     const edgeStyle = computeEdgeRenderStyle({
       zoom: this.zoom,
       relationColor,
@@ -944,7 +962,7 @@ export class GraphEditor {
     window.addEventListener('pointerup', this.handleWindowPointerUp)
   }
 
-  private createNodeDragState(index: number, event: FederatedPointerEvent, nodeIndexes = [...this.selectedNodes]) {
+  private createNodeDragState(index: number, event: FederatedPointerEvent, nodeIndexes = [...this.getSelectedNodeSet()]) {
     const worldPoint = this.screenToWorld(event.global.x, event.global.y)
     return createNodeDragState({
       nodeIndex: index,
@@ -1015,7 +1033,7 @@ export class GraphEditor {
       return null
     }
 
-    const selectedLink = this.store.selectedLink
+    const selectedLink = getInteractionSelectedLink(this.interactionState)
     if (selectedLink !== null) {
       const selectedAssignment = assignments.find((assignment) => assignment.linkIndex === selectedLink)
       if (selectedAssignment) {
@@ -1069,7 +1087,6 @@ export class GraphEditor {
 
     this.stopViewAnimation()
     const action = beginStagePointerInteraction(this.interactionActor, {
-      spacePressed: this.spacePressed,
       pan: createPanState(
         event.pointerId,
         event.global.x,
@@ -1081,7 +1098,7 @@ export class GraphEditor {
         event.pointerId,
         event.global.x,
         event.global.y,
-        event.shiftKey ? new Set(this.selectedNodes) : new Set<number>(),
+        event.shiftKey ? this.getSelectedNodeSet() : new Set<number>(),
       ),
     })
     if (action === null) {
@@ -1106,17 +1123,19 @@ export class GraphEditor {
   }
 
   private readonly handlePointerMove = (event: FederatedPointerEvent) => {
-    switch (getInteractionKind(this.interactionState)) {
-      case 'slot-drag': {
-        const slotDragState = this.slotDragState
-        if (!slotDragState) {
-          return
-        }
+    return matchInteraction(this.interactionState, {
+      idle: () => undefined,
+      'slot-drag': (slotDragState) => {
         if (event.pointerId !== slotDragState.pointerId) {
           return
         }
 
         const worldPoint = this.screenToWorld(event.global.x, event.global.y)
+        const previousHoveredNodeIndex = this.getNodeIndexAtExpandedBoundsPoint(
+          slotDragState.currentX,
+          slotDragState.currentY,
+          slotDragState.sourceNodeIndex,
+        )
         let nextSlotDragState: SlotDragState = {
           ...slotDragState,
           currentX: worldPoint.x,
@@ -1147,9 +1166,22 @@ export class GraphEditor {
           target: newTarget,
         }
         updateSlotDragInteraction(this.interactionActor, nextSlotDragState)
+        const nextHoveredNodeIndex = this.getNodeIndexAtExpandedBoundsPoint(
+          nextSlotDragState.currentX,
+          nextSlotDragState.currentY,
+          nextSlotDragState.sourceNodeIndex,
+        )
 
         for (const nodeIndex of getChangedSlotTargetNodeIndexes(previousTarget, newTarget)) {
           this.redrawNodeFrame(nodeIndex)
+        }
+        if (previousHoveredNodeIndex !== nextHoveredNodeIndex) {
+          if (previousHoveredNodeIndex !== null) {
+            this.redrawNodeFrame(previousHoveredNodeIndex)
+          }
+          if (nextHoveredNodeIndex !== null) {
+            this.redrawNodeFrame(nextHoveredNodeIndex)
+          }
         }
 
         if (slotDragState.linkIndex !== null) {
@@ -1158,12 +1190,8 @@ export class GraphEditor {
         this.drawDragPreview()
         this.updateCanvasCursor()
         return
-      }
-      case 'node-drag': {
-        const dragState = this.dragState
-        if (!dragState) {
-          return
-        }
+      },
+      'node-drag': (dragState) => {
         if (event.pointerId !== dragState.pointerId) {
           return
         }
@@ -1234,12 +1262,8 @@ export class GraphEditor {
           this.callbacks.onDragMove?.()
         }
         return
-      }
-      case 'marquee': {
-        const marqueeState = this.marqueeState
-        if (!marqueeState) {
-          return
-        }
+      },
+      marquee: (marqueeState) => {
         if (event.pointerId !== marqueeState.pointerId) {
           return
         }
@@ -1266,12 +1290,8 @@ export class GraphEditor {
         this.drawMarquee()
         this.updateCanvasCursor()
         return
-      }
-      case 'pan': {
-        const panState = this.panState
-        if (!panState) {
-          return
-        }
+      },
+      pan: (panState) => {
         if (event.pointerId !== panState.pointerId) {
           return
         }
@@ -1303,31 +1323,34 @@ export class GraphEditor {
           this.zoom,
         )
         return
-      }
-      case 'idle':
-        return
-    }
+      },
+    })
   }
 
   private readonly handleWindowPointerUp = (event: PointerEvent) => {
-    const slotDragState = this.slotDragState
-    if (slotDragState && event.pointerId === slotDragState.pointerId) {
-      if (slotDragState.moved) {
-        this.completeSlotDrag()
-      }
-      finishSlotDragInteraction(this.interactionActor)
-      this.dragPreview.clear()
-      this.updateCanvasCursor()
-    }
+    matchInteraction(this.interactionState, {
+      idle: () => undefined,
+      'node-drag': () => undefined,
+      pan: () => undefined,
+      marquee: () => undefined,
+      'slot-drag': (slotDragState) => {
+        if (event.pointerId !== slotDragState.pointerId) {
+          return
+        }
+        if (slotDragState.moved) {
+          this.completeSlotDrag()
+        }
+        finishSlotDragInteraction(this.interactionActor)
+        this.dragPreview.clear()
+        this.updateCanvasCursor()
+      },
+    })
   }
 
   private readonly handlePointerUp = (event: FederatedPointerEvent) => {
-    switch (getInteractionKind(this.interactionState)) {
-      case 'node-drag': {
-        const dragState = this.dragState
-        if (!dragState) {
-          return
-        }
+    return matchInteraction(this.interactionState, {
+      idle: () => undefined,
+      'node-drag': (dragState) => {
         if (event.pointerId !== dragState.pointerId) {
           return
         }
@@ -1339,25 +1362,20 @@ export class GraphEditor {
         finishNodeDragInteraction(this.interactionActor)
         this.updateCanvasCursor()
         return
-      }
-      case 'pan': {
-        const panState = this.panState
-        if (!panState || event.pointerId !== panState.pointerId) {
+      },
+      pan: (panState) => {
+        if (event.pointerId !== panState.pointerId) {
           return
         }
 
-        if (shouldClearSelectionOnPanPointerUp(this.interactionState, this.spacePressed)) {
+        if (shouldClearSelectionOnPanPointerUp(this.interactionState)) {
           this.clearSelectionState()
         }
         finishPanInteraction(this.interactionActor)
         this.updateCanvasCursor()
         return
-      }
-      case 'marquee': {
-        const marqueeState = this.marqueeState
-        if (!marqueeState) {
-          return
-        }
+      },
+      marquee: (marqueeState) => {
         if (event.pointerId !== marqueeState.pointerId) {
           return
         }
@@ -1376,11 +1394,9 @@ export class GraphEditor {
         this.marqueeOverlay.clear()
         this.updateCanvasCursor()
         return
-      }
-      case 'slot-drag':
-      case 'idle':
-        return
-    }
+      },
+      'slot-drag': () => undefined,
+    })
   }
 
   private readonly handleWheel = (event: WheelEvent) => {
@@ -1419,9 +1435,7 @@ export class GraphEditor {
   }
 
   setSpacePressed(value: boolean) {
-    if (this.spacePressed === value) return
-    this.spacePressed = value
-    this.updateCanvasCursor()
+    setInteractionSpacePressed(this.interactionActor, value)
   }
 
   private zoomAt(screenX: number, screenY: number, nextZoom: number) {
@@ -1629,7 +1643,7 @@ export class GraphEditor {
   }
 
   private updateCanvasCursor() {
-    this.app.canvas.style.cursor = getCursorForInteractionState(this.interactionState, this.spacePressed)
+    this.app.canvas.style.cursor = resolveInteractionUiState(this.interactionState).cursor
   }
 
   private applyMarqueeSelection(notify = false) {
@@ -1818,14 +1832,8 @@ export class GraphEditor {
   }
 
   private readonly processDashAnimation = () => {
-    const selectedNodes = this.getSelectedNodeSet()
-    const selectedLink = this.store.selectedLink
-    const hoveredLink = this.hoveredLink
-    const connectedLinks = selectedNodes.size === 1
-      ? this.getConnectedLinksForSelection(selectedNodes)
-      : null
-
-    if (selectedLink === null && hoveredLink === null && connectedLinks === null) {
+    const viewState = this.getEditorGraphViewState()
+    if (!viewState.hasContext) {
       return
     }
 
@@ -1833,9 +1841,7 @@ export class GraphEditor {
     this.dashOffset = (this.dashOffset + DASH_SPEED * deltaMS) % DASH_CYCLE
 
     for (const [index] of this.edgeViews) {
-      const isHighlighted = selectedLink !== null ? selectedLink === index : (connectedLinks?.has(index) ?? false)
-      const isHovered = hoveredLink === index
-      if (isHighlighted || isHovered) {
+      if (viewState.getEdgeFlags(index).animateDash) {
         this.redrawEdge(index)
       }
     }
@@ -2004,7 +2010,7 @@ export class GraphEditor {
     }
 
     const sideAssignments = this.getConnectorAssignments(index)
-    const hoveredLink = this.hoveredLink
+    const slotFlags = this.getEditorGraphViewState().getSlotFlags(index)
 
     SIDE_ORDER.forEach((side, sideIndex) => {
       const assignments = sideAssignments[side]
@@ -2015,13 +2021,8 @@ export class GraphEditor {
       if (active) {
         for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
           const point = getBorderSlotPosition(side, slotIndex, slotCount, this.getNodeHeight(index))
-          const isDragTarget = this.slotDragState?.target?.nodeIndex === index &&
-            this.slotDragState.target.side === side &&
-            this.slotDragState.target.slotIndex === slotIndex
-          const isEmptyHovered = !isDragTarget &&
-            this.hoveredSlot?.nodeIndex === index &&
-            this.hoveredSlot.side === side &&
-            this.hoveredSlot.slotIndex === slotIndex
+          const isDragTarget = slotFlags.isDragTarget(side, slotIndex)
+          const isEmptyHovered = !isDragTarget && slotFlags.isEmptyHovered(side, slotIndex)
 
           markers.push({
             side,
@@ -2031,12 +2032,10 @@ export class GraphEditor {
             size: markerSize,
             isDragTarget,
             isEmptyHovered,
-            isSelectedNode: this.store.selectedNode === index,
+            isVisibleByNodeState: slotFlags.isVisibleByNodeState,
             assignments: [],
-            hoveredLink,
-            hoveredSlot: this.hoveredSlot?.nodeIndex === index
-              ? { side: this.hoveredSlot.side, slotIndex: this.hoveredSlot.slotIndex }
-              : null,
+            hoveredLink: slotFlags.hoveredLink,
+            hoveredSlot: slotFlags.hoveredSlot,
             dragTargetColor: this.getDragTargetColor(),
             inputConnectorColor: this.store.inputConnectorColor,
             outputConnectorColor: this.store.outputConnectorColor,
@@ -2062,16 +2061,14 @@ export class GraphEditor {
             size: markerSize,
             isDragTarget: false,
             isEmptyHovered: false,
-            isSelectedNode: this.store.selectedNode === index,
+            isVisibleByNodeState: slotFlags.isVisibleByNodeState,
             assignments: [{
               role: assignment.role,
               linkIndex: assignment.linkIndex,
               slotIndex: assignment.slotIndex,
             }],
-            hoveredLink,
-            hoveredSlot: this.hoveredSlot?.nodeIndex === index
-              ? { side: this.hoveredSlot.side, slotIndex: this.hoveredSlot.slotIndex }
-              : null,
+            hoveredLink: slotFlags.hoveredLink,
+            hoveredSlot: slotFlags.hoveredSlot,
             dragTargetColor: this.getDragTargetColor(),
             inputConnectorColor: this.store.inputConnectorColor,
             outputConnectorColor: this.store.outputConnectorColor,
@@ -2233,7 +2230,7 @@ export class GraphEditor {
     this.rebuildEdges()
     this.refreshHighlights()
     if (resultingLinkIndex !== null) {
-      this.callbacks.onSelectionChange?.()
+      this.callbacks.onSelectionChange?.(this.getSelectionState())
     }
     this.callbacks.onGraphChange?.()
   }
@@ -2294,6 +2291,36 @@ export class GraphEditor {
           }
         }
       }
+    }
+
+    return null
+  }
+
+  private getNodeIndexAtExpandedBoundsPoint(worldX: number, worldY: number, excludeNodeIndex: number) {
+    const dragLinkIndex = this.slotDragState?.linkIndex ?? null
+
+    for (const [index] of this.nodeViews) {
+      if (dragLinkIndex === null && index === excludeNodeIndex) {
+        continue
+      }
+
+      const node = this.store.nodes[index]
+      if (!node) {
+        continue
+      }
+
+      const [nx, ny] = this.getNodePosition(index)
+      const nh = this.getNodeHeight(index)
+      if (
+        worldX < nx - 24 ||
+        worldX > nx + NODE_WIDTH + 24 ||
+        worldY < ny - 24 ||
+        worldY > ny + nh + 24
+      ) {
+        continue
+      }
+
+      return index
     }
 
     return null
@@ -2451,12 +2478,47 @@ export class GraphEditor {
   }
 
   getSelectedNodeSet() {
-    const selection = getEffectiveSelectedNodeSet(this.selectedNodes, this.store.selectedNode)
+    const selection = getResolvedSelectedNodeSet(this.interactionState)
     if (!this.sliceState) {
       return selection
     }
 
     return new Set([...selection].filter((nodeIndex) => this.sliceState?.visibleNodeSet.has(nodeIndex)))
+  }
+
+  private handleInteractionStateChange(previous: EditorInteractionState, next: EditorInteractionState) {
+    const effects = getInteractionTransitionEffects(previous, next, this.store.links)
+    if (effects.cursorChanged) {
+      this.updateCanvasCursor()
+    }
+
+    if (effects.shouldRefreshHighlights) {
+      this.refreshHighlights()
+    }
+
+    for (const nodeIndex of effects.redrawNodeIndexes) {
+      const view = this.nodeViews.get(nodeIndex)
+      if (view) {
+        view.container.cursor = effects.hoveredSlotCursorNode === nodeIndex ? 'crosshair' : 'grab'
+      }
+      this.redrawNodeFrame(nodeIndex)
+    }
+  }
+
+  private getEditorGraphViewState() {
+    return buildEditorGraphViewState({
+      selectedNodes: this.getSelectedNodeSet(),
+      selectedLink: getInteractionSelectedLink(this.interactionState),
+      hoveredNode: this.hoveredNode,
+      hoveredLink: this.hoveredLink,
+      hoveredSlot: this.hoveredSlot,
+      slotDrag: this.slotDragState,
+      getNodeIndexAtPoint: (worldX, worldY, excludeNodeIndex) =>
+        this.getNodeIndexAtExpandedBoundsPoint(worldX, worldY, excludeNodeIndex),
+      links: this.store.links,
+      getConnectedNodesForSelection: (selectedNodes) => this.getConnectedNodesForSelection(selectedNodes),
+      getConnectedLinksForSelection: (selectedNodes) => this.getConnectedLinksForSelection(selectedNodes),
+    })
   }
 
   getViewportCenter() {
@@ -2479,69 +2541,35 @@ export class GraphEditor {
     selectedNodeIndex: number | null,
     notify = true,
   ) {
-    this.selectedNodes.clear()
-    for (const nodeIndex of nodeIndexes) {
-      this.selectedNodes.add(nodeIndex)
-    }
-    this.store.setLinkSelection(null)
-    this.store.setNodeSelection(selectedNodeIndex)
+    setInteractionNodeSelection(this.interactionActor, nodeIndexes, selectedNodeIndex)
     this.refreshHighlights()
     if (notify) {
-      this.callbacks.onSelectionChange?.()
+      this.callbacks.onSelectionChange?.(this.getSelectionState())
     }
   }
 
   private applyLinkSelection(linkIndex: number | null, notify = true) {
-    this.selectedNodes.clear()
-    this.store.setLinkSelection(linkIndex)
+    setInteractionLinkSelection(this.interactionActor, linkIndex)
     this.refreshHighlights()
     if (notify) {
-      this.callbacks.onSelectionChange?.()
+      this.callbacks.onSelectionChange?.(this.getSelectionState())
     }
   }
 
   private clearSelectionState(notify = true) {
-    this.selectedNodes.clear()
-    this.store.clearSelection()
+    clearInteractionSelection(this.interactionActor)
     this.refreshHighlights()
     if (notify) {
-      this.callbacks.onSelectionChange?.()
+      this.callbacks.onSelectionChange?.(this.getSelectionState())
     }
   }
 
-  setSingleNodeSelection(index: number | null) {
-    this.applyNodeSelection(index === null ? [] : [index], index, false)
+  setSingleNodeSelection(index: number | null, notify = false) {
+    this.applyNodeSelection(index === null ? [] : [index], index, notify)
   }
 
   private clearHoverFeedback() {
-    const previousHoveredSlotNode = this.hoveredSlot?.nodeIndex ?? null
-    const previousHoveredNode = this.hoveredNode
-    const previousHoveredLink = this.hoveredLink
-
-    this.hoveredSlot = null
-    this.hoveredNode = null
-    this.hoveredLink = null
-
-    if (previousHoveredSlotNode !== null) {
-      const slotView = this.nodeViews.get(previousHoveredSlotNode)
-      if (slotView) {
-        slotView.container.cursor = 'grab'
-      }
-      this.redrawNodeFrame(previousHoveredSlotNode)
-    }
-
-    if (previousHoveredNode !== null && previousHoveredNode !== previousHoveredSlotNode) {
-      this.redrawNodeFrame(previousHoveredNode)
-    }
-
-    if (previousHoveredLink !== null) {
-      for (const nodeIndex of getAffectedNodeIndexesForHoveredLinkChange(previousHoveredLink, null, this.store.links)) {
-        this.redrawNodeFrame(nodeIndex)
-      }
-      for (const linkIndex of this.edgeViews.keys()) {
-        this.redrawEdge(linkIndex)
-      }
-    }
+    clearHoverState(this.interactionActor)
   }
 
   getNodeLayoutSize(index: number) {
@@ -2595,67 +2623,15 @@ export class GraphEditor {
   }
 
   private setHoveredNode(index: number | null) {
-    if (index !== null && !canHoverInteractionTarget(this.interactionState, 'node')) {
-      return
-    }
-    if (this.hoveredNode === index) {
-      return
-    }
-
-    const previous = this.hoveredNode
-    this.hoveredNode = index
-    if (previous !== null) {
-      this.redrawNodeFrame(previous)
-    }
-    if (index !== null) {
-      this.redrawNodeFrame(index)
-    }
+    updateHoveredNode(this.interactionActor, this.interactionState, index)
   }
 
   setHoveredLink(index: number | null) {
-    if (index !== null && !canHoverInteractionTarget(this.interactionState, 'link')) {
-      return
-    }
-    if (this.hoveredLink === index) {
-      return
-    }
-
-    const previousLink = this.hoveredLink
-    this.hoveredLink = index
-    for (const nodeIndex of getAffectedNodeIndexesForHoveredLinkChange(previousLink, index, this.store.links)) {
-      this.redrawNodeFrame(nodeIndex)
-    }
-    for (const linkIndex of this.edgeViews.keys()) {
-      this.redrawEdge(linkIndex)
-    }
+    updateHoveredLink(this.interactionActor, this.interactionState, index)
   }
 
   private setHoveredSlot(slot: HoveredSlotState | null) {
-    if (slot !== null && !canHoverInteractionTarget(this.interactionState, 'slot')) {
-      return
-    }
-    if (isSameHoveredSlot(this.hoveredSlot, slot)) {
-      return
-    }
-
-    const previousNodeIndex = this.hoveredSlot?.nodeIndex ?? null
-    this.hoveredSlot = slot
-
-    // Update container cursor so slot cursor isn't overridden by the parent's 'grab'
-    if (previousNodeIndex !== null) {
-      const prevView = this.nodeViews.get(previousNodeIndex)
-      if (prevView) prevView.container.cursor = 'grab'
-      this.redrawNodeFrame(previousNodeIndex)
-    }
-    if (slot) {
-      const slotView = this.nodeViews.get(slot.nodeIndex)
-      if (slotView) slotView.container.cursor = 'crosshair'
-      if (slot.nodeIndex !== previousNodeIndex) {
-        this.redrawNodeFrame(slot.nodeIndex)
-      } else {
-        this.redrawNodeFrame(slot.nodeIndex)
-      }
-    }
+    updateHoveredSlot(this.interactionActor, this.interactionState, slot)
   }
 
   private getConnectorAssignments(nodeIndex: number): Record<SlotSide, ConnectorAssignment[]> {

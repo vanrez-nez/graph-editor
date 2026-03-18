@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, triggerRef } from 'vue'
 import { GraphStore, NODE_HEIGHT, NODE_WIDTH, normalizeGraphData, type GraphData, type GraphNodeTuple, type GraphLinkTuple, type GraphRelationTuple, type NodePatch } from '../graph/model'
 import { createEmptyGraph, createSampleGraph } from '../graph/sample'
-import type { GraphEditor } from '../graph/editor'
+import type { EditorSelectionState, GraphEditor } from '../graph/editor'
 import { runGraphLayoutAlgorithm, type GraphLayoutAlgorithmId } from '../graph/layout'
 import { findNearestFreeNodePosition } from '../graph/nodePlacement'
 import { debounce } from '../utils'
@@ -45,9 +45,9 @@ export const useGraphStore = defineStore('graph', () => {
   const graphStoreInstance = shallowRef(new GraphStore(saved ?? createSampleGraph()))
 
   const dirty = ref(false)
-  const selectedNodeIndex = ref<number | null>(graphStoreInstance.value.selectedNode)
-  const selectedLinkIndex = ref<number | null>(graphStoreInstance.value.selectedLink)
-  const selectedNodeCount = ref(graphStoreInstance.value.selectedNode === null ? 0 : 1)
+  const selectedNodeIndex = ref<number | null>(null)
+  const selectedLinkIndex = ref<number | null>(null)
+  const selectedNodeCount = ref(0)
   const activePanel = computed<'document' | 'composite' | 'node' | 'connection'>(() => {
     if (selectedLinkIndex.value !== null) return 'connection'
     if (selectedNodeCount.value > 1) return 'composite'
@@ -67,24 +67,27 @@ export const useGraphStore = defineStore('graph', () => {
     } catch { /* storage full or unavailable */ }
   }, 500)
 
-  function syncSelectionState() {
-    selectedNodeIndex.value = graphStoreInstance.value.selectedNode
-    selectedLinkIndex.value = graphStoreInstance.value.selectedLink
+  function syncEditorSelection(selection: Pick<EditorSelectionState, 'selectedNodeIndex' | 'selectedLinkIndex' | 'selectedNodeCount'>) {
+    selectedNodeIndex.value = selection.selectedNodeIndex
+    selectedLinkIndex.value = selection.selectedLinkIndex
+    selectedNodeCount.value = selection.selectedNodeCount
   }
 
-  function setSelectedNodeCount(count: number) {
-    selectedNodeCount.value = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0
+  function clearEditorSelection() {
+    syncEditorSelection({
+      selectedNodeIndex: null,
+      selectedLinkIndex: null,
+      selectedNodeCount: 0,
+    })
   }
 
   function notify() {
-    syncSelectionState()
     triggerRef(graphStoreInstance)
     dirty.value = true
     persist()
   }
 
   function refresh() {
-    syncSelectionState()
     triggerRef(graphStoreInstance)
   }
 
@@ -115,6 +118,7 @@ export const useGraphStore = defineStore('graph', () => {
     redoStack.push(structuredClone(graphStoreInstance.value.data))
     graphStoreInstance.value.restoreData(previous)
     editor.rebuild()
+    syncEditorSelection(editor.getSelectionState())
     notify()
   }
 
@@ -124,6 +128,7 @@ export const useGraphStore = defineStore('graph', () => {
     undoStack.push(structuredClone(graphStoreInstance.value.data))
     graphStoreInstance.value.restoreData(next)
     editor.rebuild()
+    syncEditorSelection(editor.getSelectionState())
     notify()
   }
 
@@ -136,24 +141,26 @@ export const useGraphStore = defineStore('graph', () => {
 
   function removeNode(editor: GraphEditor) {
     const s = graphStoreInstance.value
-    if (s.selectedNode === null) return
+    if (selectedNodeIndex.value === null) return
     snapshot()
-    s.removeNode(s.selectedNode)
-    s.clearSelection()
+    s.removeNode(selectedNodeIndex.value)
     editor.rebuild()
+    syncEditorSelection(editor.getSelectionState())
     notify()
   }
 
   function removeLink(editor: GraphEditor) {
     const s = graphStoreInstance.value
-    if (s.selectedLink === null) return
-    const sourceNode = s.links[s.selectedLink]?.[0] ?? null
+    if (selectedLinkIndex.value === null) return
+    const sourceNode = s.links[selectedLinkIndex.value]?.[0] ?? null
     snapshot()
-    s.removeLink(s.selectedLink)
-    if (sourceNode !== null && s.nodes[sourceNode]) {
-      s.setNodeSelection(sourceNode)
-    }
+    s.removeLink(selectedLinkIndex.value)
     editor.rebuildEdges()
+    if (sourceNode !== null && s.nodes[sourceNode]) {
+      editor.selectNode(sourceNode)
+    } else {
+      syncEditorSelection(editor.getSelectionState())
+    }
     editor.refreshHighlights()
     notify()
   }
@@ -163,10 +170,12 @@ export const useGraphStore = defineStore('graph', () => {
     const sourceNode = s.links[linkIndex]?.[0] ?? null
     snapshot()
     s.removeLink(linkIndex)
-    if (sourceNode !== null && s.nodes[sourceNode]) {
-      s.setNodeSelection(sourceNode)
-    }
     editor.rebuildEdges()
+    if (sourceNode !== null && s.nodes[sourceNode]) {
+      editor.selectNode(sourceNode)
+    } else {
+      syncEditorSelection(editor.getSelectionState())
+    }
     editor.refreshHighlights()
     notify()
   }
@@ -201,25 +210,9 @@ export const useGraphStore = defineStore('graph', () => {
     const { id, title } = resolveNewNodeIdentity(store)
     const nodeIndex = store.addNode(id, title, '', position[0], position[1])
 
-    selectedNodeCount.value = 1
     editor.rebuild()
-    editor.setSingleNodeSelection(nodeIndex)
+    editor.setSingleNodeSelection(nodeIndex, true)
     notify()
-  }
-
-  function setNodeSelection(index: number | null) {
-    graphStoreInstance.value.setNodeSelection(index!)
-    refresh()
-  }
-
-  function setLinkSelection(index: number) {
-    graphStoreInstance.value.setLinkSelection(index)
-    refresh()
-  }
-
-  function clearSelection() {
-    graphStoreInstance.value.clearSelection()
-    refresh()
   }
 
   function setSnap(enabled: boolean, size: number) {
@@ -347,7 +340,7 @@ export const useGraphStore = defineStore('graph', () => {
     undoStack.length = 0
     redoStack.length = 0
     clearSnapshotField()
-    selectedNodeCount.value = 0
+    clearEditorSelection()
     editor.setStore(graphStoreInstance.value)
     notify()
     dirty.value = false
@@ -358,7 +351,7 @@ export const useGraphStore = defineStore('graph', () => {
     undoStack.length = 0
     redoStack.length = 0
     clearSnapshotField()
-    selectedNodeCount.value = 0
+    clearEditorSelection()
     editor.setStore(graphStoreInstance.value)
     notify()
     dirty.value = false
@@ -369,7 +362,7 @@ export const useGraphStore = defineStore('graph', () => {
     undoStack.length = 0
     redoStack.length = 0
     clearSnapshotField()
-    selectedNodeCount.value = 0
+    clearEditorSelection()
     editor.setStore(graphStoreInstance.value)
     notify()
     dirty.value = false
@@ -477,6 +470,7 @@ export const useGraphStore = defineStore('graph', () => {
     }
 
     editor.rebuild()
+    syncEditorSelection(editor.getSelectionState())
     notify()
   }
 
@@ -485,10 +479,9 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function deleteSelection(editor: GraphEditor) {
-    const s = graphStoreInstance.value
-    if (s.selectedLink !== null) {
+    if (selectedLinkIndex.value !== null) {
       removeLink(editor)
-    } else if (s.selectedNode !== null) {
+    } else if (selectedNodeIndex.value !== null) {
       removeNode(editor)
     }
   }
@@ -511,10 +504,7 @@ export const useGraphStore = defineStore('graph', () => {
     removeLinkByIndex,
     addLink,
     createNode,
-    setNodeSelection,
-    setLinkSelection,
-    setSelectedNodeCount,
-    clearSelection,
+    syncEditorSelection,
     setSnap,
     ensureRelationType,
     renameRelationType,

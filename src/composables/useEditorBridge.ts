@@ -39,8 +39,9 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
 
   function updateSelectionStatus(ed: GraphEditor) {
     const s = graphStore.getStore()
-    const count = ed.selectedNodeCount
-    graphStore.setSelectedNodeCount(count)
+    const selection = ed.getSelectionState()
+    const count = selection.selectedNodeCount
+    graphStore.syncEditorSelection(selection)
 
     if (count > 1) {
       ui.setStatusSection('selection', {
@@ -49,8 +50,8 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
       return
     }
 
-    if (s.selectedLink !== null) {
-      const [from, rel, to] = s.links[s.selectedLink]
+    if (selection.selectedLinkIndex !== null) {
+      const [from, rel, to] = s.links[selection.selectedLinkIndex]
       ui.setStatusSection('selection', {
         fragments: [
           { text: `Connection: ${s.nodes[from][1]} —${s.getRelationLabel(rel)}→ ${s.nodes[to][1]}` },
@@ -60,8 +61,8 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
       return
     }
 
-    if (s.selectedNode !== null) {
-      const [, , , [x, y]] = s.nodes[s.selectedNode]
+    if (selection.selectedNodeIndex !== null) {
+      const [, , , [x, y]] = s.nodes[selection.selectedNodeIndex]
       ui.setStatusSection('selection', {
         fragments: [
           { text: `x: ${Math.round(x)}  y: ${Math.round(y)}` },
@@ -187,10 +188,10 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
 
     const store = graphStore.getStore()
     const ed = new GraphEditor(app, store, {
-      onSelectionChange: () => {
+      onSelectionChange: (selection) => {
         closeNodeMenu()
         graphStore.clearSnapshotField()
-        graphStore.refresh()
+        graphStore.syncEditorSelection(selection)
         updateSelectionStatus(ed)
       },
       onGraphChange: () => {
@@ -220,7 +221,7 @@ export function useEditorBridge(canvasHost: Ref<HTMLElement | null>) {
     })
 
     editor.value = ed
-    graphStore.setSelectedNodeCount(ed.selectedNodeCount)
+    graphStore.syncEditorSelection(ed.getSelectionState())
     updateGraphSummary()
   }
 

@@ -203,8 +203,6 @@ export function normalizeGraphData(input: unknown): GraphData {
 
 export class GraphStore {
   data: GraphData
-  selectedNode: number | null = null
-  selectedLink: number | null = null
   outgoing: number[][] = []
   incoming: number[][] = []
 
@@ -253,29 +251,7 @@ export class GraphStore {
 
   load(data: GraphData | ReadableGraphData) {
     this.data = normalizeGraphData(data)
-    this.clearSelection()
     this.rebuildAdjacency()
-  }
-
-  setNodeSelection(index: number | null) {
-    if (index !== null && (index < 0 || index >= this.nodes.length)) {
-      throw new Error(`Node index ${index} is out of bounds.`)
-    }
-    this.selectedNode = index
-    this.selectedLink = null
-  }
-
-  setLinkSelection(index: number | null) {
-    if (index !== null && (index < 0 || index >= this.links.length)) {
-      throw new Error(`Link index ${index} is out of bounds.`)
-    }
-    this.selectedLink = index
-    this.selectedNode = null
-  }
-
-  clearSelection() {
-    this.selectedNode = null
-    this.selectedLink = null
   }
 
   getRelationLabel(index: number) {
@@ -284,13 +260,6 @@ export class GraphStore {
 
   getRelationColor(index: number) {
     return this.relationTypes[index]?.[1] ?? DEFAULT_RELATION_COLORS[index % DEFAULT_RELATION_COLORS.length]
-  }
-
-  getSelectionLinkTuple() {
-    if (this.selectedLink === null) {
-      return null
-    }
-    return this.links[this.selectedLink] ?? null
   }
 
   updateNode(index: number, patch: NodePatch) {
@@ -484,7 +453,6 @@ export class GraphStore {
 
   restoreData(data: GraphData) {
     this.data = data
-    this.clearSelection()
     this.rebuildAdjacency()
   }
 

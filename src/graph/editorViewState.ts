@@ -1,0 +1,139 @@
+import type { SlotSide } from './linkSlots'
+import type { GraphLinkTuple } from './model'
+import type { SlotDragState } from './slotDrag'
+import { getLinkNodeSet } from './utils'
+
+export interface HoveredSlotLike {
+  nodeIndex: number
+  side: SlotSide
+  slotIndex: number
+}
+
+export interface EditorGraphViewState {
+  connectedNodes: Set<number>
+  connectedLinks: Set<number>
+  hoveredLinkNodes: Set<number>
+  hasContext: boolean
+  isNodeSlotActive: (index: number) => boolean
+  getNodeFlags: (index: number) => {
+    isSelected: boolean
+    isConnected: boolean
+    isHovered: boolean
+    isHoverLinked: boolean
+  }
+  getEdgeFlags: (index: number) => {
+    isHighlighted: boolean
+    isHovered: boolean
+    hasContext: boolean
+    dashed: boolean
+    animateDash: boolean
+  }
+  getSlotFlags: (index: number) => {
+    isVisibleByNodeState: boolean
+    hoveredLink: number | null
+    hoveredSlot: { side: SlotSide, slotIndex: number } | null
+    isDragTarget: (side: SlotSide, slotIndex: number) => boolean
+    isEmptyHovered: (side: SlotSide, slotIndex: number) => boolean
+  }
+}
+
+export function buildEditorGraphViewState(params: {
+  selectedNodes: Set<number>
+  selectedLink: number | null
+  hoveredNode: number | null
+  hoveredLink: number | null
+  hoveredSlot: HoveredSlotLike | null
+  slotDrag: SlotDragState | null
+  getNodeIndexAtPoint: (worldX: number, worldY: number, excludeNodeIndex: number) => number | null
+  links: GraphLinkTuple[]
+  getConnectedNodesForSelection: (selectedNodes: Set<number>) => Set<number>
+  getConnectedLinksForSelection: (selectedNodes: Set<number>) => Set<number>
+}) {
+  const {
+    selectedNodes,
+    selectedLink,
+    hoveredNode,
+    hoveredLink,
+    hoveredSlot,
+    slotDrag,
+    getNodeIndexAtPoint,
+    links,
+    getConnectedNodesForSelection,
+    getConnectedLinksForSelection,
+  } = params
+
+  const connectedNodes = selectedNodes.size
+    ? getConnectedNodesForSelection(selectedNodes)
+    : selectedLink !== null
+      ? getLinkNodeSet(links[selectedLink])
+      : new Set<number>()
+  const connectedLinks = selectedNodes.size
+    ? getConnectedLinksForSelection(selectedNodes)
+    : new Set<number>()
+  const hoveredLinkNodes = hoveredLink !== null
+    ? getLinkNodeSet(links[hoveredLink])
+    : new Set<number>()
+  const hasContext = selectedNodes.size > 0 || selectedLink !== null || hoveredLink !== null
+  const animateDashLinks = selectedNodes.size === 1 ? connectedLinks : null
+  const slotDragHoveredNode = slotDrag
+    ? getNodeIndexAtPoint(slotDrag.currentX, slotDrag.currentY, slotDrag.sourceNodeIndex)
+    : null
+  const isNodeSlotActive = (index: number) => {
+    const isSelected = selectedNodes.has(index)
+    const isConnected = connectedNodes.has(index)
+    const isHovered = hoveredNode === index
+    const isHoverLinked = hoveredLinkNodes.has(index)
+    return (
+      isSelected ||
+      isConnected ||
+      isHovered ||
+      isHoverLinked ||
+      slotDrag?.sourceNodeIndex === index ||
+      slotDragHoveredNode === index
+    )
+  }
+
+  return {
+    connectedNodes,
+    connectedLinks,
+    hoveredLinkNodes,
+    hasContext,
+    isNodeSlotActive,
+    getNodeFlags: (index) => ({
+      isSelected: selectedNodes.has(index),
+      isConnected: connectedNodes.has(index),
+      isHovered: hoveredNode === index,
+      isHoverLinked: hoveredLinkNodes.has(index),
+    }),
+    getEdgeFlags: (index) => {
+      const isHighlighted = selectedLink !== null ? selectedLink === index : connectedLinks.has(index)
+      const isHovered = hoveredLink === index
+      const animateDash = isHovered ||
+        selectedLink === index ||
+        (selectedLink === null && hoveredLink === null && (animateDashLinks?.has(index) ?? false))
+
+      return {
+        isHighlighted,
+        isHovered,
+        hasContext,
+        dashed: animateDash,
+        animateDash,
+      }
+    },
+    getSlotFlags: (index) => ({
+      isVisibleByNodeState: isNodeSlotActive(index),
+      hoveredLink,
+      hoveredSlot: hoveredSlot?.nodeIndex === index
+        ? { side: hoveredSlot.side, slotIndex: hoveredSlot.slotIndex }
+        : null,
+      isDragTarget: (side, slotIndex) =>
+        slotDrag?.target?.nodeIndex === index &&
+        slotDrag.target.side === side &&
+        slotDrag.target.slotIndex === slotIndex,
+      isEmptyHovered: (side, slotIndex) =>
+        hoveredSlot?.nodeIndex === index &&
+        hoveredSlot.side === side &&
+        hoveredSlot.slotIndex === slotIndex,
+    }),
+  } satisfies EditorGraphViewState
+}

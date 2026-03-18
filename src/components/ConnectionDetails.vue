@@ -34,10 +34,8 @@ function onRelationInput() {
 
 function backToNode() {
   if (ui.connectionSourceNode !== null && ui.connectionSourceNode < graph.graphStoreInstance.nodes.length) {
-    graph.graphStoreInstance.setNodeSelection(ui.connectionSourceNode)
-    editor.value?.refreshHighlights()
+    editor.value?.selectNode(ui.connectionSourceNode)
     graph.clearSnapshotField()
-    graph.notify()
   }
 }
 

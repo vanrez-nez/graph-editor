@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { inject, type Ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { createElement, Trash2 } from 'lucide'
 import { useGraphStore } from '../stores/graph'
 import { useUIStore } from '../stores/ui'
@@ -16,6 +17,7 @@ const props = defineProps<{
 const graph = useGraphStore()
 const ui = useUIStore()
 const editor = inject<Ref<GraphEditor | null>>('editor')!
+const { selectedNodeIndex } = storeToRefs(graph)
 
 const s = graph.getStore()
 const link = s.links[props.linkIndex]
@@ -35,11 +37,9 @@ function onMouseLeave() {
 }
 
 function onClick() {
-  ui.connectionSourceNode = graph.getStore().selectedNode
-  graph.getStore().setLinkSelection(props.linkIndex)
-  editor.value?.refreshHighlights()
+  ui.connectionSourceNode = selectedNodeIndex.value
+  editor.value?.selectLink(props.linkIndex)
   graph.clearSnapshotField()
-  graph.notify()
 }
 
 function onRemove(e: Event) {

@@ -32,7 +32,7 @@ export interface SlotMarkerState {
   size: number
   isDragTarget: boolean
   isEmptyHovered: boolean
-  isSelectedNode: boolean
+  isVisibleByNodeState: boolean
   assignments: SlotMarkerAssignment[]
   hoveredLink: number | null
   hoveredSlot: { side: SlotSide, slotIndex: number } | null
@@ -119,15 +119,15 @@ export function renderSlotMarkers(graphics: Graphics, markers: SlotMarkerState[]
         marker.size,
       ).fill({
         color: assignment.role === 'source' ? marker.outputConnectorColor : marker.inputConnectorColor,
-        alpha: isHovered || isHoverLinkedSlot ? 1 : marker.isSelectedNode ? 1 : 0.9,
+        alpha: isHovered || isHoverLinkedSlot || marker.isVisibleByNodeState ? 1 : 0.9,
       })
 
-      if (marker.isSelectedNode || isHovered || isHoverLinkedSlot) {
-        const expand = isHovered ? 2.5 : isHoverLinkedSlot ? 2 : 1.5
-        const size = isHovered ? 5 : isHoverLinkedSlot ? 4 : 3
-        const strokeWidth = isHovered ? 1.5 : isHoverLinkedSlot ? 1.25 : 1
-        const strokeColor = isHovered ? 0xffffff : isHoverLinkedSlot ? 0xfff3d6 : 0xf2f6fa
-        const alpha = isHovered ? 0.95 : isHoverLinkedSlot ? 0.9 : 0.75
+      if (isHovered || isHoverLinkedSlot) {
+        const expand = isHovered ? 2.5 : 2
+        const size = isHovered ? 5 : 4
+        const strokeWidth = isHovered ? 1.5 : 1.25
+        const strokeColor = isHovered ? 0xffffff : 0xfff3d6
+        const alpha = isHovered ? 0.95 : 0.9
 
         graphics.rect(
           marker.x - marker.size / 2 - expand,
@@ -224,14 +224,23 @@ export function renderPreviewSegments(
 }
 
 function renderEmptySlotMarker(graphics: Graphics, marker: SlotMarkerState) {
+  const fillColor = marker.isDragTarget
+    ? marker.dragTargetColor
+    : marker.isEmptyHovered
+      ? 0x4a6070
+      : marker.isVisibleByNodeState
+        ? 0x5d7486
+        : EMPTY_SLOT_COLOR
+  const fillAlpha = marker.isDragTarget || marker.isEmptyHovered || marker.isVisibleByNodeState ? 1 : 0.9
+
   graphics.rect(
     marker.x - marker.size / 2,
     marker.y - marker.size / 2,
     marker.size,
     marker.size,
   ).fill({
-    color: marker.isDragTarget ? marker.dragTargetColor : marker.isEmptyHovered ? 0x4a6070 : EMPTY_SLOT_COLOR,
-    alpha: marker.isDragTarget || marker.isEmptyHovered ? 1 : 0.9,
+    color: fillColor,
+    alpha: fillAlpha,
   })
 
   if (marker.isDragTarget) {
