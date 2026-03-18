@@ -1,5 +1,9 @@
+import { areRouteSegmentsClear, getRouteObstacles, ROUTE_PADDING } from './edgeRouting'
+import type { GraphNodeTuple } from './model'
+
 const OVERLAP_GAP = 7
 const COORD_TOLERANCE = 3
+const OVERLAP_ROUTE_PADDING = ROUTE_PADDING + OVERLAP_GAP
 
 interface TrackedSegment {
   linkIndex: number
@@ -56,13 +60,14 @@ export function buildSegmentRegistry(
     const segs = view.segments
     const count = segs.length
 
-    // Only protect the very first and very last segment (port anchor).
-    // For routes with <=2 segments there's nothing to shift.
-    if (count <= 2) continue
+    // Protect the full endpoint escape corridor on both sides.
+    // A route typically leaves a node via anchor -> stub -> lead, and the same on entry.
+    // Offsetting segments adjacent to that corridor can still pull the visible route back
+    // behind the node, so only allow overlap spreading in the true middle of the path.
+    if (count <= 6) continue
 
     for (let i = 0; i < count; i++) {
-      // Protect only segment 0 (source port→stub) and segment count-1 (stub→target port)
-      if (i === 0 || i === count - 1) continue
+      if (i <= 2 || i >= count - 3) continue
 
       const [x1, y1, x2, y2] = segs[i]
 
@@ -253,41 +258,83 @@ export function computeOffsetPlans(
 export function applyOffsetPlans(
   segments: Array<[number, number, number, number]>,
   plans: OffsetPlan[],
+  safety?: {
+    nodes: GraphNodeTuple[]
+    getNodeHeight: (index: number) => number
+  },
 ): Array<[number, number, number, number]> {
-  const result: Array<[number, number, number, number]> = segments.map(
+  let result: Array<[number, number, number, number]> = segments.map(
     (s) => [s[0], s[1], s[2], s[3]] as [number, number, number, number],
   )
 
   const sortedPlans = [...plans].sort((a, b) => a.segmentIndex - b.segmentIndex)
 
   for (const plan of sortedPlans) {
-    const i = plan.segmentIndex
-    if (i < 0 || i >= result.length) continue
+    const candidate = applySingleOffsetPlan(result, plan)
+    if (!candidate) {
+      continue
+    }
+    if (safety && !isOffsetRouteSafe(candidate, safety.nodes, safety.getNodeHeight)) {
+      continue
+    }
+    result = candidate
+  }
 
-    if (plan.orientation === 'h') {
-      // Horizontal segment shifted vertically: change Y
-      result[i][1] = plan.newCoord
-      result[i][3] = plan.newCoord
+  return result
+}
 
-      if (i > 0) {
-        result[i - 1][3] = plan.newCoord
-      }
-      if (i < result.length - 1) {
-        result[i + 1][1] = plan.newCoord
-      }
-    } else {
-      // Vertical segment shifted horizontally: change X
-      result[i][0] = plan.newCoord
-      result[i][2] = plan.newCoord
+function applySingleOffsetPlan(
+  segments: Array<[number, number, number, number]>,
+  plan: OffsetPlan,
+) {
+  const result: Array<[number, number, number, number]> = segments.map(
+    (segment) => [segment[0], segment[1], segment[2], segment[3]] as [number, number, number, number],
+  )
+  const i = plan.segmentIndex
+  if (i < 0 || i >= result.length) {
+    return null
+  }
 
-      if (i > 0) {
-        result[i - 1][2] = plan.newCoord
-      }
-      if (i < result.length - 1) {
-        result[i + 1][0] = plan.newCoord
-      }
+  if (plan.orientation === 'h') {
+    result[i][1] = plan.newCoord
+    result[i][3] = plan.newCoord
+
+    if (i > 0) {
+      result[i - 1][3] = plan.newCoord
+    }
+    if (i < result.length - 1) {
+      result[i + 1][1] = plan.newCoord
+    }
+  } else {
+    result[i][0] = plan.newCoord
+    result[i][2] = plan.newCoord
+
+    if (i > 0) {
+      result[i - 1][2] = plan.newCoord
+    }
+    if (i < result.length - 1) {
+      result[i + 1][0] = plan.newCoord
     }
   }
 
   return result
+}
+
+function isOffsetRouteSafe(
+  segments: Array<[number, number, number, number]>,
+  nodes: GraphNodeTuple[],
+  getNodeHeight: (index: number) => number,
+) {
+  const obstacles = getRouteObstacles({
+    nodes,
+    getNodeHeight,
+    excludePoints: [],
+    padding: OVERLAP_ROUTE_PADDING,
+  })
+
+  const interiorSegments = segments.length > 2
+    ? segments.slice(1, -1)
+    : []
+
+  return areRouteSegmentsClear(interiorSegments, obstacles)
 }

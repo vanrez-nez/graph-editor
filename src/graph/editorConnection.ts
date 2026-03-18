@@ -73,8 +73,19 @@ export class GraphEditorConnection {
     return this.view.segments
   }
 
-  applyOffsetPlans(plans: EdgeOffsetPlan[]) {
-    this.view.segments = applyOffsetPlans(this.view.segments, plans)
+  applyOffsetPlans(params: {
+    plans: EdgeOffsetPlan[]
+    nodes: GraphNodeTuple[]
+    getNodeHeight: (index: number) => number
+  }) {
+    this.view.segments = applyOffsetPlans(
+      this.view.segments,
+      params.plans,
+      {
+        nodes: params.nodes,
+        getNodeHeight: params.getNodeHeight,
+      },
+    )
     return this.view.segments
   }
 

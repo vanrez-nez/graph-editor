@@ -67,10 +67,10 @@ When present, this pins a link endpoint to a specific node side and slot index. 
 | `desc` | `string` | `""` | Graph description |
 | `snap` | `number` | `24` | Grid snap size in pixels |
 | `snapOn` | `boolean` | `true` | Whether grid snapping is enabled |
-| `sl` | `[top, right, bottom, left]` | `[2, 4, 2, 4]` | Connector slot counts per node side |
+| `sl` | `[top, right, bottom, left]` | auto-derived from node size | Optional connector slot count override per node side |
 | `io` | `[input, output]` | `["#d76c6c", "#4fd487"]` | Input/output connector colors |
 
-When `cfg` is omitted entirely, defaults are applied for all sub-fields during normalization.
+When `cfg` is omitted entirely, defaults are applied for all sub-fields during normalization. Slot counts are derived automatically from node dimensions unless `cfg.sl` is provided as an explicit override.
 
 ---
 
@@ -152,7 +152,6 @@ A minimal readable-format graph file:
     "desc": "A minimal three-node production chain",
     "snap": 24,
     "snapOn": true,
-    "sl": [2, 4, 2, 4],
     "io": ["#d76c6c", "#4fd487"]
   }
 }

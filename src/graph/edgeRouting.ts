@@ -3,7 +3,7 @@ import { NODE_WIDTH } from './model'
 import type { SlotSide } from './linkSlots'
 import { clamp } from './utils'
 
-const ROUTE_PADDING = 16
+export const ROUTE_PADDING = 16
 const ROUTE_SEARCH_MARGIN = 180
 const ROUTE_BEND_PENALTY = 56
 const ROUTE_OUTER_GAP = 28
@@ -76,7 +76,7 @@ export function routeEdgeSegments(params: {
     y: targetStub.y + targetVector[1] * lead,
   }
 
-  const allObstacles = getRoutingObstacles(nodes, getNodeHeight, [source, target])
+  const allObstacles = getRoutingObstacles(nodes, getNodeHeight, [])
   const obstacles = filterRoutingObstacles(allObstacles, sourceLead, targetLead)
   const guides = getRouteGuides(sourceLead, targetLead)
   const useFastRoute =
@@ -97,7 +97,7 @@ export function routeEdgeSegments(params: {
     targetLead,
   )
 
-  if (!isRouteClear(rawPoints, allObstacles)) {
+  if (!isInteriorRouteClear(rawPoints, allObstacles)) {
     rawPoints = buildRoutePoints(
       source,
       target,
@@ -144,15 +144,39 @@ function getRoutingObstacles(
   nodes: GraphNodeTuple[],
   getNodeHeight: (index: number) => number,
   excludePoints: RoutePoint[],
+  padding = ROUTE_PADDING,
 ) {
   return nodes
     .map(([, , , [x, y]], index) => ({
-      x: x - ROUTE_PADDING,
-      y: y - ROUTE_PADDING,
-      width: NODE_WIDTH + ROUTE_PADDING * 2,
-      height: getNodeHeight(index) + ROUTE_PADDING * 2,
+      x: x - padding,
+      y: y - padding,
+      width: NODE_WIDTH + padding * 2,
+      height: getNodeHeight(index) + padding * 2,
     }))
     .filter((rect) => !excludePoints.some((point) => pointInsideRectInclusive(point, rect)))
+}
+
+export function getRouteObstacles(params: {
+  nodes: GraphNodeTuple[]
+  getNodeHeight: (index: number) => number
+  excludePoints: RoutePoint[]
+  padding?: number
+}) {
+  return getRoutingObstacles(
+    params.nodes,
+    params.getNodeHeight,
+    params.excludePoints,
+    params.padding,
+  )
+}
+
+export function areRouteSegmentsClear(
+  segments: Array<[number, number, number, number]>,
+  obstacles: RouteRect[],
+) {
+  return !segments.some(([x1, y1, x2, y2]) =>
+    segmentHitsObstacle({ x: x1, y: y1 }, { x: x2, y: y2 }, obstacles),
+  )
 }
 
 function filterRoutingObstacles(
@@ -359,7 +383,7 @@ function buildSafeFallbackRoutePoints(
   }
 
   const validCandidates = candidates
-    .filter((candidate) => isRouteClear(compressRoutePoints(candidate), obstacles))
+    .filter((candidate) => isInteriorRouteClear(compressRoutePoints(candidate), obstacles))
 
   if (!validCandidates.length) {
     return buildEmergencyRoutePoints(source, target, stub, lead, bounds)
@@ -705,6 +729,15 @@ function isRouteClear(points: RoutePoint[], obstacles: RouteRect[]) {
   return !segments.some(([x1, y1, x2, y2]) =>
     segmentHitsObstacle({ x: x1, y: y1 }, { x: x2, y: y2 }, obstacles),
   )
+}
+
+function isInteriorRouteClear(points: RoutePoint[], obstacles: RouteRect[]) {
+  const segments = pointsToSegments(compressRoutePoints(points))
+  const interiorSegments = segments.length > 4
+    ? segments.slice(2, -2)
+    : []
+
+  return areRouteSegmentsClear(interiorSegments, obstacles)
 }
 
 function getRouteScore(points: RoutePoint[]) {

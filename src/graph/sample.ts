@@ -9,7 +9,6 @@ export function createEmptyGraph(): ReadableGraphData {
     cfg: {
       snap: 24,
       snapOn: true,
-      sl: [2, 4, 2, 4],
       io: ['#d76c6c', '#4fd487'],
     },
   }
@@ -93,7 +92,6 @@ export function createSampleGraph(): ReadableGraphData {
     cfg: {
       snap: 24,
       snapOn: true,
-      sl: [2, 4, 2, 4],
       io: ['#d76c6c', '#4fd487'],
     },
   }

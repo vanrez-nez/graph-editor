@@ -5,6 +5,7 @@ import {
   type LinkEndpointPreferences,
   type LinkEndpointTuple,
 } from './linkSlots'
+import { isLegacyDefaultSlotConfig, resolveSlotConfig, type SlotConfig } from './slotGeometry'
 import { snapWorldPoint, snapWorldValue } from './grid'
 
 export const NODE_WIDTH = 440
@@ -232,7 +233,11 @@ export class GraphStore {
   }
 
   get slotConfig() {
-    return this.data.cfg?.sl ?? [2, 4, 2, 4]
+    return this.getSlotConfigForHeight(NODE_HEIGHT)
+  }
+
+  getSlotConfigForHeight(nodeHeight: number) {
+    return resolveSlotConfig(this.data.cfg?.sl, NODE_WIDTH, nodeHeight)
   }
 
   get name(): string { return this.data.cfg?.name ?? '' }
@@ -497,7 +502,7 @@ export class GraphStore {
           ? [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0], structuredClone(endpoints)]
           : [this.data.nd[from][0], this.data.rt[rel][0], this.data.nd[to][0]]
       )),
-      cfg: this.data.cfg ? { ...this.data.cfg } : undefined,
+      cfg: this.data.cfg ? cloneGraphConfig(this.data.cfg) : undefined,
     }
   }
 
@@ -643,7 +648,7 @@ function resolveRelRef(
 
 function normalizeConfig(input: unknown): GraphConfig | undefined {
   if (input === undefined) {
-    return { snap: 24, snapOn: true, sl: [2, 4, 2, 4], io: ['#d76c6c', '#4fd487'] }
+    return { snap: 24, snapOn: true, io: ['#d76c6c', '#4fd487'] }
   }
   if (!isRecord(input)) {
     throw new Error('"cfg" must be an object when present.')
@@ -659,9 +664,9 @@ function normalizeConfig(input: unknown): GraphConfig | undefined {
   return { ...(name !== undefined && { name }), ...(desc !== undefined && { desc }), snap, snapOn, sl, io }
 }
 
-function normalizeSlots(input: unknown): [number, number, number, number] {
+function normalizeSlots(input: unknown): SlotConfig | undefined {
   if (input === undefined) {
-    return [2, 4, 2, 4]
+    return undefined
   }
   if (!Array.isArray(input) || input.length < 4) {
     throw new Error('"cfg.sl" must be [top, right, bottom, left].')
@@ -673,6 +678,21 @@ function normalizeSlots(input: unknown): [number, number, number, number] {
     positiveIntOrThrow(input[2], '"cfg.sl[2]" must be a positive integer.'),
     positiveIntOrThrow(input[3], '"cfg.sl[3]" must be a positive integer.'),
   ]
+}
+
+function cloneGraphConfig(config: GraphConfig): GraphConfig {
+  const cloned: GraphConfig = {}
+
+  if (config.name !== undefined) cloned.name = config.name
+  if (config.desc !== undefined) cloned.desc = config.desc
+  if (config.snap !== undefined) cloned.snap = config.snap
+  if (config.snapOn !== undefined) cloned.snapOn = config.snapOn
+  if (config.io) cloned.io = [...config.io]
+  if (config.sl && !isLegacyDefaultSlotConfig(config.sl)) {
+    cloned.sl = [...config.sl]
+  }
+
+  return cloned
 }
 
 function normalizeIo(input: unknown): [string, string] {

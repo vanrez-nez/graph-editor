@@ -1,5 +1,6 @@
 import { SIDE_ORDER, type ConnectorAssignment, type SlotSide } from './linkSlots'
 import { NODE_HEIGHT, NODE_WIDTH } from './model'
+import { getSlotAxisMetrics } from './slotGeometry'
 import { clamp } from './utils'
 
 const SLOT_HIT_PADDING = 12
@@ -38,28 +39,31 @@ export function getBorderSlotPosition(
   slotCount: number,
   nodeHeight = NODE_HEIGHT,
 ) {
-  const clampedCount = Math.max(slotCount, 1)
-  const padding = side === 'left' || side === 'right' ? 14 : 18
-  const usableWidth = Math.max(1, NODE_WIDTH - padding * 2)
-  const usableHeight = Math.max(1, nodeHeight - padding * 2)
-  const ratio = clampedCount === 1 ? 0.5 : slotIndex / (clampedCount - 1)
+  const metrics = getSlotAxisMetrics(side, slotCount, NODE_WIDTH, nodeHeight)
+  const offset = metrics.padding + metrics.step * (clamp(slotIndex, 0, metrics.slotCount - 1) + 0.5)
 
   switch (side) {
     case 'top':
-      return { x: padding + usableWidth * ratio, y: 0 }
+      return { x: offset, y: 0 }
     case 'right':
-      return { x: NODE_WIDTH, y: padding + usableHeight * ratio }
+      return { x: NODE_WIDTH, y: offset }
     case 'bottom':
-      return { x: padding + usableWidth * ratio, y: nodeHeight }
+      return { x: offset, y: nodeHeight }
     case 'left':
-      return { x: 0, y: padding + usableHeight * ratio }
+      return { x: 0, y: offset }
   }
 }
 
-export function getSlotMarkerSize(side: SlotSide, slotCount: number, nodeHeight = NODE_HEIGHT) {
-  const sideLength = side === 'left' || side === 'right' ? nodeHeight - 28 : NODE_WIDTH - 36
-  const spacing = slotCount <= 1 ? sideLength : sideLength / (slotCount - 1)
-  return clamp(Math.floor(spacing * 0.55), 6, 16)
+export function getUniformSlotMarkerSize(
+  slotCounts: Record<SlotSide, number>,
+  nodeHeight = NODE_HEIGHT,
+) {
+  const tightestStep = SIDE_ORDER.reduce((smallestStep, side) => {
+    const { step } = getSlotAxisMetrics(side, slotCounts[side], NODE_WIDTH, nodeHeight)
+    return Math.min(smallestStep, step)
+  }, Number.POSITIVE_INFINITY)
+
+  return clamp(Math.floor(tightestStep * 0.55), 6, 16)
 }
 
 export function getSlotHitSize(markerSize: number) {
@@ -74,12 +78,13 @@ export function findSlotPointerTarget(params: {
   getRenderedSlotCount: (sideIndex: number, assignments: ConnectorAssignment[]) => number
 }) {
   const { localX, localY, nodeHeight, sideAssignments, getRenderedSlotCount } = params
+  const slotCounts = getRenderedSlotCounts(sideAssignments, getRenderedSlotCount)
+  const markerSize = getUniformSlotMarkerSize(slotCounts, nodeHeight)
 
   for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex += 1) {
     const side = SIDE_ORDER[sideIndex]
     const assignments = sideAssignments[side]
-    const slotCount = getRenderedSlotCount(sideIndex, assignments)
-    const markerSize = getSlotMarkerSize(side, slotCount, nodeHeight)
+    const slotCount = slotCounts[side]
     const hitSize = getSlotHitSize(markerSize)
     const grouped = groupConnectorAssignmentsBySlot(assignments)
 
@@ -122,6 +127,8 @@ export function findNodeSlotDragTarget(params: {
     sideAssignments,
     getRenderedSlotCount,
   } = params
+  const slotCounts = getRenderedSlotCounts(sideAssignments, getRenderedSlotCount)
+  const markerSize = getUniformSlotMarkerSize(slotCounts, nodeHeight)
 
   if (
     worldX < nodeX - SLOT_DRAG_SNAP_MARGIN ||
@@ -135,8 +142,7 @@ export function findNodeSlotDragTarget(params: {
   for (let sideIndex = 0; sideIndex < SIDE_ORDER.length; sideIndex += 1) {
     const side = SIDE_ORDER[sideIndex]
     const assignments = sideAssignments[side]
-    const slotCount = getRenderedSlotCount(sideIndex, assignments)
-    const markerSize = getSlotMarkerSize(side, slotCount, nodeHeight)
+    const slotCount = slotCounts[side]
     const hitSize = getSlotHitSize(markerSize)
     const occupiedSlots = new Set<number>()
 
@@ -183,4 +189,16 @@ function isInsideSlotHitBox(
     Math.abs(pointX - slotX) <= hitSize / 2 &&
     Math.abs(pointY - slotY) <= hitSize / 2
   )
+}
+
+function getRenderedSlotCounts(
+  sideAssignments: Record<SlotSide, ConnectorAssignment[]>,
+  getRenderedSlotCount: (sideIndex: number, assignments: ConnectorAssignment[]) => number,
+) {
+  return {
+    top: getRenderedSlotCount(0, sideAssignments.top),
+    right: getRenderedSlotCount(1, sideAssignments.right),
+    bottom: getRenderedSlotCount(2, sideAssignments.bottom),
+    left: getRenderedSlotCount(3, sideAssignments.left),
+  } satisfies Record<SlotSide, number>
 }

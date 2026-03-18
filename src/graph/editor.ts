@@ -146,6 +146,7 @@ const ALPHA_EPSILON = 0.005
 const DIM_NODE_ALPHA = 0.35
 const DIM_EDGE_ALPHA = 0.25
 const EDGE_HIT_TOLERANCE = 10
+const DRAG_REROUTE_PADDING = 24
 
 const TITLE_STYLE = new TextStyle({
   fontFamily: 'Menlo, Monaco, Consolas, monospace',
@@ -811,7 +812,7 @@ export class GraphEditor {
       dragTargetColor: this.getDragTargetColor(),
       inputConnectorColor: this.store.inputConnectorColor,
       outputConnectorColor: this.store.outputConnectorColor,
-      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(index, sideIndex, assignments),
       onSlotPointerDown: (side, slotIndex, slotAssignments, event) => {
         const slotDrag = this.createSlotDragState(index, side, slotIndex, slotAssignments, event)
         if (beginNodePointerInteraction(this.interactionActor, {
@@ -865,7 +866,7 @@ export class GraphEditor {
       nodeX: fromX,
       nodeY: fromY,
       sideAssignments: this.getConnectorAssignments(fromIndex),
-      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(fromIndex, sideIndex, assignments),
       getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
     })
     const targetSlot = dragEndpoints?.target ?? targetNodeView.resolveLinkEndpoint({
@@ -876,7 +877,7 @@ export class GraphEditor {
       nodeX: toX,
       nodeY: toY,
       sideAssignments: this.getConnectorAssignments(toIndex),
-      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(toIndex, sideIndex, assignments),
       getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
     })
 
@@ -920,12 +921,16 @@ export class GraphEditor {
   }
 
   private createNodeDragState(index: number, event: FederatedPointerEvent, nodeIndexes = [...this.getSelectedNodeSet()]) {
+    const worldPoint = this.screenToWorld(event.global.x, event.global.y)
+
     return createNodeDragState({
       nodeIndex: index,
       nodeIndexes,
       pointerId: event.pointerId,
       startScreenX: event.global.x,
       startScreenY: event.global.y,
+      startWorldX: worldPoint.x,
+      startWorldY: worldPoint.y,
       nodes: this.getGraphNodes(),
     })
   }
@@ -953,7 +958,7 @@ export class GraphEditor {
       nodeX: nx,
       nodeY: ny,
       sideAssignments: allAssignments,
-      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(nodeIndex, sideIndex, assignments),
       fallbackRelationIndex: this.store.relationTypes[0] ? 0 : -1,
       getRelationIndex: (linkIndex) => this.store.links[linkIndex]?.[1] ?? -1,
     })
@@ -968,7 +973,7 @@ export class GraphEditor {
       localX,
       localY,
       this.getConnectorAssignments(nodeIndex),
-      (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+      (sideIndex, assignments) => this.getRenderedSlotCount(nodeIndex, sideIndex, assignments),
     )
   }
 
@@ -1128,8 +1133,6 @@ export class GraphEditor {
           links: this.store.links,
           outgoing: this.getOutgoingLinks(),
           incoming: this.getIncomingLinks(),
-          getNodeWidth: (nodeIndex) => this.getNodeWidth(nodeIndex),
-          getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
           snapCoordinate: (value) => this.store.resolveNodeCoordinate(value),
           resolveNodeGroupMove: (nodeIndexes, originPositions, deltaX, deltaY) =>
             this.resolveNodeGroupMove(nodeIndexes, originPositions, deltaX, deltaY),
@@ -1146,6 +1149,7 @@ export class GraphEditor {
         for (const linkIndex of plan.priorityEdgeIndexes) {
           this.enqueueEdgeRoute(linkIndex, true)
         }
+        this.enqueueObstacleAffectedRoutes(nextDragState, plan.positions)
 
         for (const nodeIndex of plan.affectedNodeIndexes) {
           this.redrawNodeFrame(nodeIndex)
@@ -1693,6 +1697,7 @@ export class GraphEditor {
       }
 
       case 'writeback': {
+        const routeNodes = this.getRouteNodes()
         const plansByLink = new Map<number, typeof state.offsetPlans>()
         for (const plan of state.offsetPlans) {
           let list = plansByLink.get(plan.linkIndex)
@@ -1707,7 +1712,11 @@ export class GraphEditor {
         for (const [linkIndex, plans] of plansByLink) {
           const view = this.edgeViews.get(linkIndex)
           if (!view) continue
-          view.applyOffsetPlans(plans)
+          view.applyOffsetPlans({
+            plans,
+            nodes: routeNodes.nodes,
+            getNodeHeight: (nodeIndex) => routeNodes.getNodeHeight(nodeIndex),
+          })
           this.redrawEdge(linkIndex)
         }
 
@@ -1844,6 +1853,55 @@ export class GraphEditor {
     return worldToScreen(this.getViewState(), worldX, worldY)
   }
 
+  private enqueueObstacleAffectedRoutes(
+    dragState: NodeDragState,
+    nextPositions: Map<number, [number, number]>,
+  ) {
+    const affectedBounds = this.getDraggedNodeObstacleBounds(dragState, nextPositions)
+    if (!affectedBounds) {
+      return
+    }
+
+    for (const [linkIndex, edgeView] of this.edgeViews) {
+      if (edgeView.intersects(affectedBounds)) {
+        this.enqueueEdgeRoute(linkIndex)
+      }
+    }
+  }
+
+  private getDraggedNodeObstacleBounds(
+    dragState: NodeDragState,
+    nextPositions: Map<number, [number, number]>,
+  ) {
+    let bounds: Rectangle | null = null
+
+    for (const nodeIndex of dragState.nodeIndexes) {
+      const [originX, originY] = dragState.originPositions.get(nodeIndex) ?? this.getNodePosition(nodeIndex)
+      const [nextX, nextY] = nextPositions.get(nodeIndex) ?? [originX, originY]
+      const width = this.getNodeWidth(nodeIndex)
+      const height = this.getNodeHeight(nodeIndex)
+      const rect = new Rectangle(
+        Math.min(originX, nextX) - DRAG_REROUTE_PADDING,
+        Math.min(originY, nextY) - DRAG_REROUTE_PADDING,
+        Math.abs(nextX - originX) + width + DRAG_REROUTE_PADDING * 2,
+        Math.abs(nextY - originY) + height + DRAG_REROUTE_PADDING * 2,
+      )
+
+      if (!bounds) {
+        bounds = rect
+        continue
+      }
+
+      const minX = Math.min(bounds.x, rect.x)
+      const minY = Math.min(bounds.y, rect.y)
+      const maxX = Math.max(bounds.x + bounds.width, rect.x + rect.width)
+      const maxY = Math.max(bounds.y + bounds.height, rect.y + rect.height)
+      bounds = new Rectangle(minX, minY, maxX - minX, maxY - minY)
+    }
+
+    return bounds
+  }
+
   private getNodeWidth(index: number) {
     return this.nodeViews.get(index)?.width ?? NODE_WIDTH
   }
@@ -1948,7 +2006,7 @@ export class GraphEditor {
         nodeX: fromX,
         nodeY: fromY,
         sideAssignments: this.getConnectorAssignments(link[0]),
-        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(link[0], sideIndex, assignments),
         getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
       })
       : null
@@ -1961,7 +2019,7 @@ export class GraphEditor {
         nodeX: toX,
         nodeY: toY,
         sideAssignments: this.getConnectorAssignments(link[2]),
-        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(link[2], sideIndex, assignments),
         getNodeHeight: (nodeIndex) => this.getNodeHeight(nodeIndex),
       })
       : null
@@ -1978,21 +2036,31 @@ export class GraphEditor {
     if (!this.slotDragState) return
     let resultingLinkIndex: number | null = null
 
+    const dragState = this.slotDragState.linkIndex === null &&
+      this.slotDragState.relIndex < 0 &&
+      this.slotDragState.target &&
+      this.slotDragState.target.nodeIndex !== this.slotDragState.sourceNodeIndex
+      ? {
+        ...this.slotDragState,
+        relIndex: this.store.ensureRelationType('relates_to'),
+      }
+      : this.slotDragState
+
     const draggedLink = this.slotDragState.linkIndex !== null
       ? this.store.links[this.slotDragState.linkIndex] ?? null
       : null
     const keptNodeIndex = draggedLink
-      ? (this.slotDragState.role === 'source' ? draggedLink[2] : draggedLink[0])
+      ? (dragState.role === 'source' ? draggedLink[2] : draggedLink[0])
       : null
     const fixedEndpoint = keptNodeIndex !== null
       ? this.nodeViews.get(keptNodeIndex)?.resolveFixedEndpointAssignment(
-        this.slotDragState,
+        dragState,
         draggedLink,
         this.getConnectorAssignments(keptNodeIndex),
       ) ?? null
       : null
     const resolution = resolveSlotDragResolution({
-      dragState: this.slotDragState,
+      dragState,
       link: draggedLink,
       fixedEndpoint,
     })
@@ -2051,7 +2119,7 @@ export class GraphEditor {
         worldY,
         dragLinkIndex,
         sideAssignments: this.getConnectorAssignments(index),
-        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(sideIndex, assignments),
+        getRenderedSlotCount: (sideIndex, assignments) => this.getRenderedSlotCount(index, sideIndex, assignments),
       })
       if (target) {
         return target
@@ -2443,7 +2511,7 @@ export class GraphEditor {
       links: this.store.links,
       outgoing: this.getOutgoingLinks(),
       incoming: this.getIncomingLinks(),
-      slotConfig: this.store.slotConfig,
+      slotConfig: this.store.getSlotConfigForHeight(this.getNodeHeight(nodeIndex)),
       nodeWidth: NODE_WIDTH,
       getNodeHeight: (index) => this.getNodeHeight(index),
     })
@@ -2451,8 +2519,8 @@ export class GraphEditor {
     return resolved
   }
 
-  private getRenderedSlotCount(sideIndex: number, assignments: ConnectorAssignment[]) {
-    return resolveRenderedSlotCount(this.store.slotConfig[sideIndex], assignments)
+  private getRenderedSlotCount(nodeIndex: number, sideIndex: number, assignments: ConnectorAssignment[]) {
+    return resolveRenderedSlotCount(this.store.getSlotConfigForHeight(this.getNodeHeight(nodeIndex))[sideIndex], assignments)
   }
 
   private invalidateConnectorAssignments(nodeIndex: number) {

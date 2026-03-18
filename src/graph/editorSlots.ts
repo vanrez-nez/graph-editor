@@ -24,7 +24,7 @@ import {
   findSlotPointerTarget,
   getBorderSlotPosition,
   getSlotHitSize,
-  getSlotMarkerSize,
+  getUniformSlotMarkerSize,
   groupConnectorAssignmentsBySlot,
   type SlotDragTarget,
   type SlotPointerTarget,
@@ -393,11 +393,17 @@ export class GraphEditorSlots {
     } = params
 
     const markers: SlotMarkerState[] = []
+    const slotCounts = {
+      top: getRenderedSlotCount(0, sideAssignments.top),
+      right: getRenderedSlotCount(1, sideAssignments.right),
+      bottom: getRenderedSlotCount(2, sideAssignments.bottom),
+      left: getRenderedSlotCount(3, sideAssignments.left),
+    } satisfies Record<SlotSide, number>
+    const markerSize = getUniformSlotMarkerSize(slotCounts, this.view.height)
 
-    SIDE_ORDER.forEach((side, sideIndex) => {
+    SIDE_ORDER.forEach((side) => {
       const assignments = sideAssignments[side]
-      const slotCount = getRenderedSlotCount(sideIndex, assignments)
-      const markerSize = getSlotMarkerSize(side, slotCount, this.view.height)
+      const slotCount = slotCounts[side]
 
       if (slotsVisible) {
         for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {
@@ -487,10 +493,17 @@ export class GraphEditorSlots {
       return
     }
 
-    SIDE_ORDER.forEach((side, sideIndex) => {
+    const slotCounts = {
+      top: params.getRenderedSlotCount(0, params.sideAssignments.top),
+      right: params.getRenderedSlotCount(1, params.sideAssignments.right),
+      bottom: params.getRenderedSlotCount(2, params.sideAssignments.bottom),
+      left: params.getRenderedSlotCount(3, params.sideAssignments.left),
+    } satisfies Record<SlotSide, number>
+    const markerSize = getUniformSlotMarkerSize(slotCounts, this.view.height)
+
+    SIDE_ORDER.forEach((side) => {
       const assignments = params.sideAssignments[side]
-      const slotCount = params.getRenderedSlotCount(sideIndex, assignments)
-      const markerSize = getSlotMarkerSize(side, slotCount, this.view.height)
+      const slotCount = slotCounts[side]
       const grouped = groupConnectorAssignmentsBySlot(assignments)
 
       for (let slotIndex = 0; slotIndex < slotCount; slotIndex += 1) {

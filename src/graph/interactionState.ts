@@ -6,6 +6,8 @@ export interface NodeDragState {
   pointerId: number
   startScreenX: number
   startScreenY: number
+  pointerOffsetX: number
+  pointerOffsetY: number
   originPositions: Map<number, [number, number]>
   moved: boolean
 }
@@ -82,9 +84,13 @@ export function createNodeDragState(params: {
   pointerId: number
   startScreenX: number
   startScreenY: number
+  startWorldX: number
+  startWorldY: number
   nodes: GraphNodeTuple[]
 }) {
-  const { nodeIndex, nodeIndexes, pointerId, startScreenX, startScreenY, nodes } = params
+  const { nodeIndex, nodeIndexes, pointerId, startScreenX, startScreenY, startWorldX, startWorldY, nodes } = params
+  const primaryNode = nodes[nodeIndex]
+  const [originX, originY] = primaryNode?.[3] ?? [startWorldX, startWorldY]
 
   return {
     nodeIndex,
@@ -92,6 +98,8 @@ export function createNodeDragState(params: {
     pointerId,
     startScreenX,
     startScreenY,
+    pointerOffsetX: startWorldX - originX,
+    pointerOffsetY: startWorldY - originY,
     originPositions: new Map(
       nodeIndexes.map((currentNodeIndex) => {
         const [, , , [x, y]] = nodes[currentNodeIndex]

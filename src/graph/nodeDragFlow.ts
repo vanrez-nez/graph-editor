@@ -15,8 +15,6 @@ export function buildNodeDragPlan(params: {
   links: GraphLinkTuple[]
   outgoing: number[][]
   incoming: number[][]
-  getNodeWidth: (index: number) => number
-  getNodeHeight: (index: number) => number
   snapCoordinate: (value: number) => number
   resolveNodeGroupMove: (
     nodeIndexes: number[],
@@ -33,18 +31,11 @@ export function buildNodeDragPlan(params: {
     links,
     outgoing,
     incoming,
-    getNodeWidth,
-    getNodeHeight,
     snapCoordinate,
     resolveNodeGroupMove,
   } = params
-  const primaryWidth = getNodeWidth(dragState.nodeIndex)
-  const primaryHeight = getNodeHeight(dragState.nodeIndex)
-
-  const snappedCenterX = snapCoordinate(worldX)
-  const snappedCenterY = snapCoordinate(worldY)
-  const nextX = snappedCenterX - primaryWidth / 2
-  const nextY = snappedCenterY - primaryHeight / 2
+  const nextX = snapCoordinate(worldX - dragState.pointerOffsetX)
+  const nextY = snapCoordinate(worldY - dragState.pointerOffsetY)
 
   const [originPrimaryX, originPrimaryY] = dragState.originPositions.get(dragState.nodeIndex)
     ?? nodes[dragState.nodeIndex][3]
